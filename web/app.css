@@ -123,6 +123,7 @@ article:has(#playback:not([hidden])) #legend {
   white-space: pre-line;
   line-height: 1.7;
 }
+#fr24Key,
 #exchangeKey,
 #adsbKey,
 #apiKey {
@@ -200,6 +201,7 @@ article:has(#playback:not([hidden])) #legend {
   padding-inline: 4px;
   font-size: 13px;
 }
+#fr24Form button,
 #exchangeForm button,
 #adsbForm button,
 #keyForm button,
@@ -532,6 +534,11 @@ i:nth-of-type(3) {
 #routeDialog label input {
   max-width: 55%;
 }
+#sheetHandle,
+#sheetStats,
+#moreFlight {
+  display: none;
+}
 #card {
   top: 68px;
   right: 16px;
@@ -560,6 +567,12 @@ i:nth-of-type(3) {
 }
 #detail {
   white-space: pre-line;
+}
+#estimate {
+  color: #ffab52;
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 20px;
 }
 #callsign {
   color: #ffc45e;
@@ -710,12 +723,128 @@ label input {
     margin-top: 6px;
     padding: 6px;
   }
-  #card {
-    max-height: 40%;
-    overflow: auto;
-    top: 56%;
+  main:has(#card:not([hidden])) aside {
+    display: none;
+  }
+  article:has(#card:not([hidden])) {
+    grid-row: 1 / -1;
+    --safe: env(safe-area-inset-bottom, 0px);
+    --sheet: calc(144px + var(--safe));
+  }
+  article:has(#card[data-stage="0"] #estimate:not([hidden])) {
+    --sheet: calc(188px + var(--safe));
+  }
+  article:has(#card[data-stage="1"]) {
+    --sheet: max(45dvh, 210px);
+  }
+  article:has(#card[data-stage="2"]) {
+    --sheet: 90dvh;
+  }
+  article:has(#card:not([hidden])) #map {
+    height: calc(100% - min(var(--drag, var(--sheet)), 100% - 64px));
+  }
+  #card:not([hidden]) {
+    inset: auto 0 0;
+    height: min(var(--drag, var(--sheet)), 100% - 64px);
+    max-height: none;
+    max-width: none;
+    min-width: 0;
+    padding: 0 0 var(--safe);
+    border-radius: 18px 18px 0 0;
+    overflow: hidden;
+    background: var(--bg);
+    font-size: 16px;
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+  }
+  #card button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  #card #close {
     right: 6px;
-    font-size: 12px;
+    top: 4px;
+    font-size: 26px;
+    z-index: 2;
+  }
+  #callsign {
+    padding: 14px 56px 6px 16px;
+    font-size: 22px;
+    pointer-events: none;
+  }
+  #sheetHandle {
+    display: block;
+    position: absolute;
+    inset: 0 54px auto 0;
+    height: 46px;
+    background: transparent;
+    border: none;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+  }
+  #sheetHandle::before {
+    content: "";
+    position: absolute;
+    left: calc(50% + 4px);
+    top: 7px;
+    width: 46px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--muted);
+  }
+  #sheetHandle span {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+  #sheetBody {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 16px 14px;
+    gap: 8px;
+    overflow-anchor: none;
+  }
+  #sheetBody > * {
+    flex-shrink: 0;
+  }
+  #flightProgress:not([hidden]) {
+    order: -5;
+    margin: 0;
+  }
+  #flightProgress button {
+    font-size: 24px;
+  }
+  #sheetStats {
+    display: flex;
+    order: -4;
+    justify-content: space-between;
+    font-weight: 600;
+    font-size: clamp(14px, 4vw, 18px);
+    font-variant-numeric: tabular-nums;
+  }
+  #timing {
+    order: -3;
+  }
+  #replaySelected {
+    order: -2;
+  }
+  #card[data-stage="1"] #moreFlight {
+    display: block;
+    order: -1;
+  }
+  #card[data-stage="0"] #sheetBody > :not(#flightProgress, #sheetStats) {
+    display: none;
+  }
+  #card a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  #card small {
+    font-size: 13px;
   }
   article:has(#card:not([hidden])) #legend {
     display: none;

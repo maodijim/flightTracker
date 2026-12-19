@@ -1,4 +1,23 @@
 const zh = {
+  Disabled: "已停用",
+  "No tracked flights": "暂无追踪航班",
+  "Tracked callsigns only": "仅追踪呼号",
+  "Callsigns and areas": "呼号和监控区域",
+  "Flightradar24 API token": "Flightradar24 API 令牌",
+  "Saved. Clearing this key disables Flightradar24.":
+    "已保存。清除后将停用 Flightradar24。",
+  "Clear the saved Flightradar24 token?": "清除已保存的 Flightradar24 令牌？",
+  "Enter the token without Bearer. Set the FR24 interval in Polling. Scheduled and immediate lookups use credits.":
+    "填写令牌时无需加 Bearer。在「采集频率」中设置 FR24 间隔。定时采集和新增航班时的即时查询都会消耗额度。",
+  "FR24: 0 disables polling. Set 10–3600 seconds to enable. Area queries can consume credits quickly (up to 50 results per box).":
+    "FR24：0 表示停用，设置 10–3600 秒启用。区域查询可能快速消耗额度，每个矩形区域最多返回 50 条。",
+  Estimated: "预测位置",
+  "Signal lost {0} min ago · ~{1} NM": "失联 {0} 分钟 · 预计飞行 {1} 海里",
+  "Estimated · Low confidence": "预测位置 · 可信度低",
+  "Last measured values": "最后实测数据",
+  "Resize flight details": "调整航班详情高度",
+  "More details": "更多详情",
+  ETA: "预计到达",
   "adsb.fi · Disabled · Configure": "adsb.fi · 已停用 · 设置",
   "adsb.fi: 20 seconds by default. Set 0 to disable it. Personal, non-commercial use only.":
     "adsb.fi：默认每 20 秒采集一次，设置为 0 可停用。仅限个人非商业用途。",

@@ -154,6 +154,9 @@ func (p *requestPacer) wait(ctx context.Context) error {
 }
 
 func (source provider) collect(ctx context.Context, c Config, pacer *requestPacer) ([]Plane, error) {
+	if source.name == fr24Name {
+		return source.collectFR24(ctx, c, pacer)
+	}
 	var planes []Plane
 	var failure error
 	seen := map[string]bool{}

@@ -28,11 +28,12 @@ type server struct {
 	adsbAuto    bool
 	polling     intervals
 	busy        sourceMask
-	lastStart   [5]time.Time
+	lastStart   [6]time.Time
+	fr24Key     string
 	exchangeKey string
 	sky         *openSky
 	skySaved    bool
-	pacers      [5]requestPacer
+	pacers      [6]requestPacer
 	writeMu     sync.Mutex
 	db          *pgxpool.Pool
 	mu          sync.RWMutex
@@ -75,7 +76,7 @@ func main() {
 	var creds skyCredentials
 	err = db.QueryRow(ctx, `INSERT INTO tracker_config(id,settings) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET id=true RETURNING settings,airplanes_key,opensky_id,opensky_secret,polling,adsb_key,adsb_auto`, s.config).Scan(&raw, &s.savedKey, &creds.ID, &creds.Secret, &s.polling, &s.adsbKey, &s.adsbAuto)
 	if err == nil {
-		err = db.QueryRow(ctx, `SELECT exchange_key FROM tracker_config WHERE id`).Scan(&s.exchangeKey)
+		err = db.QueryRow(ctx, `SELECT exchange_key,fr24_key FROM tracker_config WHERE id`).Scan(&s.exchangeKey, &s.fr24Key)
 	}
 	if s.polling.Exchange == 0 {
 		s.polling.Exchange = 30
@@ -130,6 +131,8 @@ func main() {
 	mux.HandleFunc("PUT /api/polling", s.setPolling)
 	mux.HandleFunc("PUT /api/airplanes-key", s.changeKey)
 	mux.HandleFunc("PUT /api/exchange-key", s.changeKey)
+	mux.HandleFunc("PUT /api/fr24-key", s.changeKey)
+	mux.HandleFunc("DELETE /api/fr24-key", s.changeKey)
 	mux.HandleFunc("DELETE /api/exchange-key", s.changeKey)
 	mux.HandleFunc("DELETE /api/airplanes-key", s.changeKey)
 	mux.HandleFunc("PUT /api/adsb-key", s.changeKey)
@@ -204,8 +207,12 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 	adsbKey := s.effectiveADSBKey()
 	exchangeKey := s.effectiveExchangeKey()
 	fiEnabled := s.polling.Fi > 0
+	frKey, frPoll, frAreas := s.fr24Token(), s.polling.FR24, s.polling.FR24Areas
 	s.mu.RUnlock()
 	sources := map[int]provider{0: {"adsb.lol", "https://api.adsb.lol/v2/", adsbKey}}
+	if frKey != "" && frPoll > 0 {
+		sources[5] = provider{fr24Name, "https://fr24api.flightradar24.com/api/live/flight-positions/light", frKey}
+	}
 	if fiEnabled {
 		sources[4] = provider{fiName, "https://opendata.adsb.fi/api/", ""}
 	}
@@ -237,7 +244,11 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 		}
 		count++
 		go func() {
-			planes, err := source.collect(ctx, c, &s.pacers[i])
+			query := c
+			if source.name == fr24Name && frAreas == 0 {
+				query.Areas = nil
+			}
+			planes, err := source.collect(ctx, query, &s.pacers[i])
 			ch <- result{source.name, planes, err}
 		}()
 	}
@@ -352,7 +363,7 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 	if len(added) > 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource|exchangeSource|fiSource)
+		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource|exchangeSource|fiSource|fr24Source)
 	}
 	reply(w, c)
 }
@@ -369,7 +380,11 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	adsb := r.URL.Path == "/api/adsb-key"
 	exchange := r.URL.Path == "/api/exchange-key"
+	fr24 := r.URL.Path == "/api/fr24-key"
 	query := `UPDATE tracker_config SET airplanes_key=$1 WHERE id`
+	if fr24 {
+		query = `UPDATE tracker_config SET fr24_key=$1 WHERE id`
+	}
 	if exchange {
 		query = `UPDATE tracker_config SET exchange_key=$1 WHERE id`
 	}
@@ -380,7 +395,12 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "密钥更新失败", 500)
 		return
 	}
-	if exchange {
+	if fr24 {
+		s.fr24Key = input.Key
+		s.lastStart[5] = time.Time{}
+		s.status = maps.Clone(s.status)
+		delete(s.status, fr24Name)
+	} else if exchange {
 		old := s.effectiveExchangeKey()
 		s.exchangeKey = input.Key
 		if old != s.effectiveExchangeKey() {
@@ -418,6 +438,7 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	saved := s.savedKey != ""
 	exchangeSaved := s.exchangeKey != ""
+	frSaved, frEnv := s.fr24Key != "", os.Getenv("FR24_API_TOKEN") != ""
 	exchangeEnv := os.Getenv("ADSBEXCHANGE_API_KEY") != ""
 	sky, skySaved := s.sky, s.skySaved
 	poll := s.polling
@@ -436,6 +457,16 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	if status != nil {
 		status = maps.Clone(status)
+		switch {
+		case !frSaved && !frEnv:
+			status[fr24Name] = "No API key"
+		case poll.FR24 == 0:
+			status[fr24Name] = "Disabled"
+		case poll.FR24Areas == 0 && len(c.Flights) == 0:
+			status[fr24Name] = "No tracked flights"
+		case status[fr24Name] == "":
+			status[fr24Name] = "Collecting…"
+		}
 		if poll.Fi == 0 {
 			delete(status, fiName)
 		} else if status[fiName] == "" {
@@ -470,12 +501,15 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 		airports[i] = index[a.Airport]
 	}
 	retryAt := map[string]time.Time{}
-	for i, name := range map[int]string{0: "adsb.lol", 1: "Airplanes.live", 3: exchangeName, 4: fiName} {
+	for i, name := range map[int]string{0: "adsb.lol", 1: "Airplanes.live", 3: exchangeName, 4: fiName, 5: fr24Name} {
+		if name == fr24Name && poll.FR24 == 0 {
+			continue
+		}
 		if until := s.pacers[i].cooldown(); until.After(time.Now()) && status[name] != "No API key" {
 			retryAt[name] = until
 		}
 	}
-	reply(w, map[string]any{"exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
+	reply(w, map[string]any{"fr24Saved": frSaved, "fr24Env": frEnv, "exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
 }
 
 func (s *server) recordings(w http.ResponseWriter, r *http.Request) {

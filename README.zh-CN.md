@@ -53,12 +53,15 @@ Compose 会等待数据库就绪后再启动应用，随后通过 `/api/state` �
 POSTGRES_PASSWORD=请替换为随机密码
 AIRPLANES_API_KEY=
 ADSBEXCHANGE_API_KEY=
+FR24_API_TOKEN=
 ADSB_LOL_API_KEY=
 OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-点击「API 密钥」管理 adsb.lol、Airplanes.live、ADS-B Exchange 和 OpenSky 凭据。仪表盘保存的凭据优先，清除后改用环境变量。
+点击「API 密钥」管理 adsb.lol、Airplanes.live、ADS-B Exchange、Flightradar24 和 OpenSky 凭据。仪表盘保存的凭据优先，清除后改用环境变量。
+
+**[Flightradar24](https://fr24api.flightradar24.com/docs)** 使用 Live Flight Positions Light 接口。填写 API 令牌（不含 `Bearer`）或设置 `FR24_API_TOKEN`。在「采集频率」中设为 10–3600 秒即可启用，默认 0 停止所有 FR24 查询。呼号批量查询，新增呼号会额外即时查询。可选区域监控包括临时跟随区域，每个矩形范围最多返回 50 条。查询消耗额度，启用前请确认套餐和数据保留条款。仅采用带 ICAO 地址的近期 ADSB/MLAT 观测，过滤估算位置，该接口无法独立确认降落。
 
 [adsb.fi](https://adsb.fi/) 默认启用，每 20 秒采集一次，无需密钥。在「采集频率」中可设置 10–3600 秒，设为 0 可停用。根据[使用条款](https://github.com/adsbfi/opendata)，仅限个人非商业用途，每秒最多请求一次。
 

@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/leaflet.js"></script>
     <script defer src="/i18n.js"></script>
+    <script defer src="/prediction.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -62,7 +63,9 @@
         <div id="list"></div>
         <footer>
           <span id="sources"></span>
-          <button type="button" id="fiSettings" hidden data-i18n>adsb.fi · Disabled · Configure</button>
+          <button type="button" id="fiSettings" hidden data-i18n>
+            adsb.fi · Disabled · Configure
+          </button>
           <div class="sourceActions">
             <button id="historyButton" data-i18n>History</button>
             <button id="hookSettings" data-i18n>Webhooks</button>
@@ -84,41 +87,52 @@
           <i></i> <span data-i18n>Tracking</span>
         </div>
         <div id="card" hidden>
+          <button id="sheetHandle" aria-controls="sheetBody">
+            <span data-i18n>Resize flight details</span>
+          </button>
           <button id="close" aria-label="Close flight details">×</button>
           <div id="callsign"></div>
-          <small id="nearby" hidden></small>
-          <div id="flightProgress" hidden>
-            <button id="progressFrom"></button>
-            <div
-              id="progressRail"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-            >
-              <span>✈︎</span>
+          <small id="estimate" hidden></small>
+          <div id="sheetBody">
+            <small id="nearby" hidden></small>
+            <div id="flightProgress" hidden>
+              <button id="progressFrom"></button>
+              <div
+                id="progressRail"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                <span>✈︎</span>
+              </div>
+              <button id="progressTo"></button>
             </div>
-            <button id="progressTo"></button>
+            <div id="sheetStats">
+              <span id="sheetAlt"></span><span id="sheetSpeed"></span
+              ><span id="sheetETA"></span>
+            </div>
+            <button id="moreFlight" data-i18n>More details</button>
+            <div id="route" aria-live="polite" hidden></div>
+            <div id="verifyLinks" hidden>
+              <a id="googleFlight" target="_blank" rel="noopener noreferrer"
+                >Google ↗</a
+              >
+              <a id="statsFlight" target="_blank" rel="noopener noreferrer"
+                >FlightStats ↗</a
+              >
+              <button id="editRoute" data-i18n>Check or correct route</button>
+            </div>
+            <div id="timing" hidden>
+              <div id="flightTimes"></div>
+              <small id="timeNote"></small>
+              <button id="lookupTimes" hidden data-i18n>
+                Check FlightAware times
+              </button>
+            </div>
+            <div id="detail"></div>
+            <button id="replaySelected" data-i18n>Replay track</button>
+            <button id="follow" data-i18n>Track this callsign</button>
           </div>
-          <div id="route" aria-live="polite" hidden></div>
-          <div id="verifyLinks" hidden>
-            <a id="googleFlight" target="_blank" rel="noopener noreferrer"
-              >Google ↗</a
-            >
-            <a id="statsFlight" target="_blank" rel="noopener noreferrer"
-              >FlightStats ↗</a
-            >
-            <button id="editRoute" data-i18n>Check or correct route</button>
-          </div>
-          <div id="timing" hidden>
-            <div id="flightTimes"></div>
-            <small id="timeNote"></small>
-            <button id="lookupTimes" hidden data-i18n>
-              Check FlightAware times
-            </button>
-          </div>
-          <div id="detail"></div>
-          <button id="replaySelected" data-i18n>Replay track</button>
-          <button id="follow" data-i18n>Track this callsign</button>
         </div>
         <div id="playback" hidden>
           <output id="frameInfo"></output>
@@ -343,8 +357,23 @@
           <input name="fi" type="number" required min="0" max="3600" step="1"
         /></label>
         <p data-i18n>
-          adsb.fi: 20 seconds by default. Set 0 to disable it.
-          Personal, non-commercial use only.
+          adsb.fi: 20 seconds by default. Set 0 to disable it. Personal,
+          non-commercial use only.
+        </p>
+        <label
+          >Flightradar24
+          <input name="fr24" type="number" required min="0" max="3600" step="1"
+        /></label>
+        <label
+          >FR24
+          <select name="fr24Areas">
+            <option value="0" data-i18n>Tracked callsigns only</option>
+            <option value="1" data-i18n>Callsigns and areas</option>
+          </select>
+        </label>
+        <p data-i18n>
+          FR24: 0 disables polling. Set 10–3600 seconds to enable. Area queries
+          can consume credits quickly (up to 50 results per box).
         </p>
         <label
           >ADS-B Exchange
@@ -386,7 +415,28 @@
         </button>
         <button type="button" id="skyTab">OpenSky</button>
         <button type="button" id="exchangeTab">ADS-B Exchange</button>
+        <button type="button" id="fr24Tab">Flightradar24</button>
       </nav>
+      <form id="fr24Form" hidden>
+        <h3 data-i18n>Flightradar24 API token</h3>
+        <p id="fr24Status"></p>
+        <input
+          type="password"
+          id="fr24Key"
+          placeholder="Paste a new API key"
+          aria-label="Flightradar24 API token"
+          required
+          autocomplete="off"
+          maxlength="1000"
+        />
+        <p data-i18n>
+          Enter the token without Bearer. Set the FR24 interval in Polling.
+          Scheduled and immediate lookups use credits.
+        </p>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="removeFR24" data-i18n>Clear saved key</button>
+        <button type="button" id="cancelFR24" data-i18n>Cancel</button>
+      </form>
       <form id="exchangeForm" hidden>
         <h3 data-i18n>ADS-B Exchange API key</h3>
         <p id="exchangeStatus"></p>

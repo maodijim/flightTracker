@@ -75,7 +75,7 @@ function drawProgress(origin, destination) {
   originGap.setLatLngs([]);
   if (!selected || !origin?.position) return;
   const from = origin.position,
-    here = coords(selected);
+    here = coords(estimate || selected);
   const start = firstSample || selected;
   if (map.distance(from, coords(start)) > 0) {
     const lon = from[1] + 360 * Math.round((start.Lon - from[1]) / 360);
@@ -109,6 +109,47 @@ function drawProgress(origin, destination) {
   );
   $("progressRail").setAttribute("aria-valuenow", percent);
 }
+const predictedLayer = L.layerGroup().addTo(map);
+let estimate = null;
+function drawPrediction() {
+  const previous = estimate;
+  predictedLayer.clearLayers();
+  estimate =
+    selected && !selectedIsLive() && !playback
+      ? predictPosition(selected, mapDestination)
+      : null;
+  $("estimate").hidden = !estimate;
+  if (!estimate) {
+    if (previous && selected) map.panTo(coords(selected), { animate: false });
+    return;
+  }
+  const label = t(
+    estimate.minutes >= 30 ? "Estimated · Low confidence" : "Estimated",
+  );
+  $("estimate").textContent =
+    label +
+    " · " +
+    t("Signal lost {0} min ago · ~{1} NM", estimate.minutes, estimate.nm);
+  const orange = "#ff922b";
+  L.polyline(estimate.path, {
+    color: orange,
+    dashArray: "7 6",
+    weight: 3,
+    interactive: false,
+  }).addTo(predictedLayer);
+  L.marker(coords(estimate), {
+    icon: aircraftIcon(orange, estimate.Track, 30),
+    zIndexOffset: 1200,
+  })
+    .bindTooltip(`${nameOf(selected)} · ${label}`, {
+      permanent: true,
+      direction: "bottom",
+      offset: [0, 12],
+    })
+    .addTo(predictedLayer);
+  if (!previous || following || previous.routed !== estimate.routed)
+    map.panTo(coords(estimate), { animate: false });
+}
 function drawDestinationLine() {
   if (!selected || !mapDestination) {
     destinationLine.setLatLngs([]);
@@ -116,8 +157,9 @@ function drawDestinationLine() {
   }
   const [lat, lon] = mapDestination;
   // Use the nearest world copy for flights crossing the date line.
-  const end = lon + 360 * Math.round((selected.Lon - lon) / 360);
-  destinationLine.setLatLngs([coords(selected), [lat, end]]);
+  const start = estimate || selected;
+  const end = lon + 360 * Math.round((start.Lon - lon) / 360);
+  destinationLine.setLatLngs([coords(start), [lat, end]]);
 }
 const coords = (p) => [p.Lat, p.Lon],
   nameOf = (p) => p.Flight || p.Hex.toUpperCase(),
@@ -382,14 +424,18 @@ function draw() {
       : t("Waiting for nearby aircraft…");
   $("card").hidden = !selected;
   showRoute(selected);
+  drawPrediction();
   drawDestinationLine();
   renderTimes();
   if (selected) {
     const p = selected;
     $("callsign").textContent = nameOf(p);
+    $("sheetAlt").textContent = altitude(p);
+    $("sheetSpeed").textContent = `${p.Speed ?? "—"} kt`;
     $("detail").textContent =
       `${aircraftLabel(p, true)}\n${t("Altitude")} ${altitude(p)} · ${p.Speed ?? "—"} kt\n${t("Heading")} ${p.Track ?? "—"}°\n${p.Source}\n${missing ? t("Last seen") + " " + recordedTime(p.At) + "\n" + p.Lat.toFixed(4) + ", " + p.Lon.toFixed(4) : t("Updated") + " " + time(p.At)}`;
     $("follow").hidden = !p.Flight || config.Flights.includes(p.Flight);
+    if (missing) $("detail").prepend(t("Last measured values") + "\n");
   }
 }
 let routeFlight,
@@ -414,6 +460,8 @@ function headingToward(p, target) {
 }
 function renderTimes() {
   const p = selected;
+  $("sheetETA").textContent =
+    p?.Track != null ? `${Math.round(p.Track) % 360}°` : "";
   $("timing").hidden = !p || $("route").hidden;
   if ($("timing").hidden) return;
   const now = Date.now();
@@ -445,15 +493,24 @@ function renderTimes() {
   if (times) notes.push("FlightAware");
   const target =
     destinationPoint || (headingToward(p, referenceETA) && referenceETA);
-  if (!on && active && airborne && target && p.Speed >= 100) {
-    const hours = map.distance(coords(p), target) / 1852 / p.Speed;
+  if (
+    !on &&
+    (active || estimate?.routed) &&
+    airborne &&
+    target &&
+    p.Speed >= 100
+  ) {
+    const hours = map.distance(coords(estimate || p), target) / 1852 / p.Speed;
     if (hours > 0.01 && hours < 24) {
-      on = Date.parse(p.At) + hours * 3600000;
+      on = (estimate ? now : Date.parse(p.At)) + hours * 3600000;
       onLabel = "Rough ETA";
       if (!destinationPoint) notes.push(t("Assumes ADSBDB destination"));
       notes.push(t("Direct distance / ground speed"));
     }
   }
+  if (on && !landed)
+    $("sheetETA").textContent =
+      `${t("ETA")} ${new Date(on).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
   $("flightTimes").textContent =
     `${t(offLabel)}  ${format(off)}\n${t(onLabel)}  ${format(on)}`;
   $("timeNote").textContent = notes.join(" · ");
@@ -532,6 +589,9 @@ async function showRoute(plane, newLeg = false) {
   routeController?.abort();
   routeController = null;
   if (changed) {
+    predictedLayer.clearLayers();
+    estimate = null;
+    $("estimate").hidden = true;
     drawProgress(null, null);
     mapDestination = destinationPoint = referenceETA = referenceRoute = null;
     routeCheck = null;
@@ -848,6 +908,7 @@ function renderRoute() {
   origin ??= checked?.Origin ?? referenceRoute?.origin;
   destination ??= checked?.Destination ?? referenceRoute?.destination;
   mapDestination = destination?.position;
+  drawPrediction();
   drawProgress(origin, destination);
   drawDestinationLine();
   renderTimes();
@@ -1239,13 +1300,62 @@ $("exitReplay").onclick = () => {
   if (f && config.Flights.includes(f)) focusFlight(f);
   else choose(planes.find((a) => a.Hex === p?.Hex) ?? p);
 };
+const handle = $("sheetHandle"),
+  card = $("card");
+let stage = 0,
+  swiped = false,
+  drag;
+function snapSheet(next) {
+  stage = Math.max(0, Math.min(2, next));
+  card.dataset.stage = stage;
+  card.parentElement.style.removeProperty("--drag");
+  $("sheetBody").scrollTop = 0;
+  drag = null;
+}
+handle.onpointerdown = (e) => {
+  if (!e.isPrimary || e.button !== 0) return;
+  handle.setPointerCapture(e.pointerId);
+  swiped = false;
+  drag = { id: e.pointerId, y: e.clientY, height: card.offsetHeight };
+};
+handle.onpointermove = (e) => {
+  if (drag?.id !== e.pointerId) return;
+  const delta = drag.y - e.clientY;
+  if (Math.abs(delta) > 6)
+    card.parentElement.style.setProperty(
+      "--drag",
+      `${Math.max(130, drag.height + delta)}px`,
+    );
+};
+handle.onpointerup = (e) => {
+  if (drag?.id !== e.pointerId) return;
+  const delta = drag.y - e.clientY;
+  swiped = Math.abs(delta) >= 8;
+  snapSheet(swiped ? stage + Math.sign(delta) : stage);
+};
+handle.onlostpointercapture = () => {
+  if (drag) snapSheet(stage);
+};
+handle.onclick = (e) => {
+  if (!swiped || e.detail === 0) snapSheet((stage + 1) % 3);
+};
+$("moreFlight").onclick = () => snapSheet(2);
+map.on("click", () => {
+  if (stage && !card.hidden) snapSheet(0);
+});
+// Leaflet only watches window resizes. The sheet changes the map's own height.
+new ResizeObserver(() => {
+  map.invalidateSize({ animate: false, debounceMoveend: true });
+  if (selected && !card.hidden && handle.offsetWidth)
+    map.panTo(coords(estimate || selected), { animate: false });
+}).observe($("map"));
 function choose(p, follow = false) {
+  if (!p || p.Hex !== selected?.Hex || card.hidden) snapSheet(0);
   archiveRequest++;
   if (playback) stopReplay();
   following = follow ? p.Flight : "";
   selected = p;
-  if (p)
-    map.setView(coords(p), Math.max(map.getZoom(), 10), { animate: false });
+  if (p) map.panTo(coords(p), { animate: false });
   draw();
   historyLine();
   if (lastState) renderMonitors(lastState);
@@ -1427,9 +1537,7 @@ async function refresh() {
       const last = data.lastKnown[following];
       if (!selected || selected.Hex !== last.Hex || selected.At !== last.At) {
         selected = last;
-        map.setView(coords(last), Math.max(map.getZoom(), 9), {
-          animate: false,
-        });
+        map.panTo(coords(last), { animate: false });
       }
     }
     if (selected && !following)
@@ -1461,6 +1569,7 @@ function renderStatus(data) {
         "adsb.lol": data.polling.adsb,
         "Airplanes.live": data.polling.airplanes,
         "ADS-B Exchange": data.polling.exchange,
+        Flightradar24: data.polling.fr24,
         "adsb.fi": data.polling.fi,
       }[k];
       return `${k} · ${t(status)}${seconds ? ` · ${seconds}s` : ""}`;
@@ -1512,6 +1621,14 @@ function renderStatus(data) {
       ? t("Using the environment key. A saved key takes priority.")
       : t("No API key configured");
   $("removeExchange").hidden = !data.exchangeSaved;
+  $("removeFR24").hidden = !data.fr24Saved;
+  $("fr24Status").textContent = data.fr24Saved
+    ? data.fr24Env
+      ? t("Saved. Clearing this key restores the environment key.")
+      : t("Saved. Clearing this key disables Flightradar24.")
+    : data.fr24Env
+      ? t("Using the environment key. A saved key takes priority.")
+      : t("No API key configured");
   renderMonitors(data);
 }
 function renderMonitors(data) {
@@ -1600,7 +1717,7 @@ async function save(change) {
 function focusArea(area) {
   logs = false;
   choose(null);
-  home(area);
+  map.panTo(coords(area), { animate: false });
 }
 async function visitAirport(code) {
   if (!config) return;
@@ -1839,6 +1956,8 @@ $("pollDefaults").onclick = () =>
     airplanes: 12,
     opensky: 24,
     exchange: 30,
+    fr24: 0,
+    fr24Areas: 0,
     fi: 20,
   });
 $("pollCancel").onclick = () => $("pollDialog").close();
@@ -1874,6 +1993,15 @@ $("cancelKey").onclick = () => $("keyDialog").close();
 $("cancelSky").onclick = () => $("keyDialog").close();
 $("cancelAdsb").onclick = () => $("keyDialog").close();
 $("cancelExchange").onclick = () => $("keyDialog").close();
+$("cancelFR24").onclick = () => $("keyDialog").close();
+$("fr24Form").onsubmit = (e) => {
+  e.preventDefault();
+  changeKey(false, "fr24-key");
+};
+$("removeFR24").onclick = () => {
+  if (confirm(t("Clear the saved Flightradar24 token?")))
+    changeKey(true, "fr24-key");
+};
 $("exchangeForm").onsubmit = (e) => {
   e.preventDefault();
   changeKey(false, "exchange-key");
@@ -1884,6 +2012,7 @@ $("removeExchange").onclick = () => {
 };
 $("keyDialog").onclose = () => {
   $("exchangeForm").reset();
+  $("fr24Form").reset();
   $("adsbForm").reset();
   $("keyForm").reset();
   $("skyForm").reset();
@@ -1893,6 +2022,7 @@ const keyForms = {
   airplanes: "keyForm",
   sky: "skyForm",
   exchange: "exchangeForm",
+  fr24: "fr24Form",
 };
 for (const provider of Object.keys(keyForms)) {
   $(provider + "Tab").onclick = () => {
@@ -1940,7 +2070,9 @@ async function changeKey(clear, endpoint = "airplanes-key") {
                         ? "adsbKey"
                         : endpoint === "exchange-key"
                           ? "exchangeKey"
-                          : "apiKey",
+                          : endpoint === "fr24-key"
+                            ? "fr24Key"
+                            : "apiKey",
                     ).value.trim(),
                   },
             ),

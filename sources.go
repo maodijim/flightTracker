@@ -105,11 +105,18 @@ func (s provider) fetchContext(ctx context.Context, path string) ([]Plane, error
 	if err != nil {
 		return nil, err
 	}
-	if s.key != "" {
+	if s.name == fr24Name {
+		if !validKey.MatchString(s.key) {
+			return nil, fmt.Errorf("FR24 token required")
+		}
+		req.Header.Set("Authorization", "Bearer "+s.key)
+		req.Header.Set("Accept-Version", "v1")
+		req.Header.Set("Accept", "application/json")
+	} else if s.key != "" {
 		req.Header.Set("X-API-Key", s.key)
 	}
 	httpClient := client
-	if s.name == exchangeName {
+	if s.name == exchangeName || s.name == fr24Name {
 		httpClient = &http.Client{Timeout: client.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	res, err := httpClient.Do(req)
@@ -122,6 +129,9 @@ func (s provider) fetchContext(ctx context.Context, path string) ([]Plane, error
 	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	if s.name == fr24Name {
+		return decodeFR24(io.LimitReader(res.Body, 10<<20), time.Now())
 	}
 	return decode(io.LimitReader(res.Body, 10<<20), s.name, time.Now())
 }
@@ -146,7 +156,7 @@ func merge(all map[string]Plane, p Plane) {
 	}
 	if p.Source != old.Source {
 		var names []string
-		for _, name := range []string{"adsb.lol", "Airplanes.live", "OpenSky", exchangeName, fiName} {
+		for _, name := range []string{"adsb.lol", "Airplanes.live", "OpenSky", exchangeName, fiName, fr24Name} {
 			if strings.Contains(p.Source, name) || strings.Contains(old.Source, name) {
 				names = append(names, name)
 			}

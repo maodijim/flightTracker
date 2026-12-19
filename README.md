@@ -53,12 +53,15 @@ You can create `.env` before the first startup:
 POSTGRES_PASSWORD=replace_with_a_random_password
 AIRPLANES_API_KEY=
 ADSBEXCHANGE_API_KEY=
+FR24_API_TOKEN=
 ADSB_LOL_API_KEY=
 OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange and OpenSky independently. Saved credentials override the corresponding environment variables until cleared.
+Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange, Flightradar24 and OpenSky independently. Saved credentials override the corresponding environment variables until cleared.
+
+**[Flightradar24](https://fr24api.flightradar24.com/docs)** uses Live Flight Positions Light. Enter the API token without `Bearer` or set `FR24_API_TOKEN`. In **Polling**, set 10–3600 seconds (default 0 disables all FR24 queries). Tracked callsigns are batched; new callsigns trigger an extra lookup. Optional area monitoring includes temporary focus areas, with up to 50 results per bounding box. Queries consume credits; check your plan and retention terms before enabling. Only recent ADSB/MLAT observations with ICAO hex are used. Estimated positions are excluded; this endpoint alone cannot confirm landings.
 
 [adsb.fi](https://adsb.fi/) is enabled by default and polls every 20 seconds without an API key. Under **Polling**, enter 10–3600 seconds or 0 to disable it. Its [terms](https://github.com/adsbfi/opendata) restrict use to personal, non-commercial purposes and one request per second.
 

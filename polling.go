@@ -36,9 +36,14 @@ type intervals struct {
 	OpenSky   int `json:"opensky"`
 	Exchange  int `json:"exchange"`
 	Fi        int `json:"fi"`
+	FR24      int `json:"fr24"`
+	FR24Areas int `json:"fr24Areas"`
 }
 
 func (p intervals) valid() bool {
+	if (p.FR24 != 0 && (p.FR24 < 10 || p.FR24 > 3600)) || (p.FR24Areas != 0 && p.FR24Areas != 1) {
+		return false
+	}
 	if p.Fi != 0 && (p.Fi < 10 || p.Fi > 3600) {
 		return false
 	}
@@ -53,16 +58,20 @@ const (
 	skySource
 	exchangeSource
 	fiSource
+	fr24Source
 )
 
 // Called under s.mu. Measure intervals between starts, excluding ad hoc lookups.
 func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 	var ready sourceMask
-	for i, seconds := range []int{s.polling.ADSB, s.polling.Airplanes, s.polling.OpenSky, s.polling.Exchange, s.polling.Fi} {
+	for i, seconds := range []int{s.polling.ADSB, s.polling.Airplanes, s.polling.OpenSky, s.polling.Exchange, s.polling.Fi, s.polling.FR24} {
 		if seconds == 0 {
 			continue
 		}
 		bit := sourceMask(1 << i)
+		if bit == fr24Source && (s.fr24Token() == "" || (len(s.config.Flights) == 0 && s.polling.FR24Areas == 0)) {
+			continue
+		}
 		if bit == exchangeSource && s.effectiveExchangeKey() == "" {
 			continue
 		}

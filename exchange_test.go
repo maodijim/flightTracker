@@ -10,7 +10,7 @@ import (
 
 func TestExchange(t *testing.T) {
 	t.Setenv("ADSBEXCHANGE_API_KEY", "")
-	s := server{polling: intervals{12, 12, 24, 30, 0}}
+	s := server{polling: intervals{12, 12, 24, 30, 0, 0, 0}}
 	now := time.Now()
 	if s.dueSources(now, false)&exchangeSource != 0 {
 		t.Fatal("scheduled without key")
