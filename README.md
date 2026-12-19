@@ -2,6 +2,12 @@
 
 English | [简体中文](README.zh-CN.md)
 
+**FlightTracker** is a self-hosted flight tracker that combines live aircraft positions from multiple providers on an OpenStreetMap map. Follow flights by callsign, monitor traffic around several airports at once, and get takeoff and landing alerts in your browser or through Telegram, Slack, or Discord.
+
+You can search and replay flights recorded on your server or import daily archives from adsb.lol to explore earlier flights. [Get started with Docker Compose](#getting-started) using adsb.lol without an API key.
+
+![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
+
 ### Import adsb.lol daily archives
 
 Download all parts of one [daily release](https://www.adsb.lol/docs/open-data/historical) from a single instance. In **History → Import daily archive**, select the parts together, a joined `.tar`, or a gzip-compressed `trace_full_*.json`. Choose all aircraft, one hex address, tracked callsigns, or saved monitoring areas. One matching sample selects the aircraft's entire day. Filters use settings at import start. Keep the tab open; you can close History. Cancellation preserves saved traces. Progress measures archive bytes scanned. Search **Imported archives** by callsign, registration or hex to replay.
@@ -15,8 +21,6 @@ cat v2026.12.18-planes-readsb-prod-0.tar.?? | docker compose run --rm -T tracker
 Allow several GB per day plus PostgreSQL overhead. Each aircraft is committed separately; rerunning replaces the same aircraft and UTC day. Imports survive the seven-day cleanup and do not generate live events. Only aircraft traces are loaded. Source: [adsb.lol](https://www.adsb.lol/) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 FlightTracker uses Go 1.27, PostgreSQL with PostGIS, and Leaflet. The Go binary includes the frontend assets. Both map themes use OpenStreetMap tiles. The browser applies the dark theme locally.
-
-![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
 
 *Example dashboard with simulated flight data. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).*
 
@@ -48,12 +52,17 @@ You can create `.env` before the first startup:
 ```dotenv
 POSTGRES_PASSWORD=replace_with_a_random_password
 AIRPLANES_API_KEY=
+ADSBEXCHANGE_API_KEY=
 ADSB_LOL_API_KEY=
 OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-Open **API key** to manage adsb.lol, Airplanes.live and OpenSky independently. Saved credentials override the corresponding environment variables until cleared. Without credentials, only adsb.lol supplies positions.
+Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange and OpenSky independently. Saved credentials override the corresponding environment variables until cleared.
+
+[adsb.fi](https://adsb.fi/) is enabled by default and polls every 20 seconds without an API key. Under **Polling**, enter 10–3600 seconds or 0 to disable it. Its [terms](https://github.com/adsbfi/opendata) restrict use to personal, non-commercial purposes and one request per second.
+
+**ADS-B Exchange** requires a [direct v2 key](https://adsbexchange.com/api/aircraft/v2/docs) (`X-API-Key`). Default polling is 30 seconds. Each area uses one request, plus one batch for remaining callsigns. Adjust **Polling** to your plan before enabling it.
 
 FlightTracker stores the key in plain text in PostgreSQL. The API reports only whether a key is configured. Restrict access to the dashboard, database, and backups.
 

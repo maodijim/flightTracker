@@ -77,11 +77,7 @@ function drawProgress(origin, destination) {
   const from = origin.position,
     here = coords(selected);
   const start = firstSample || selected;
-  if (
-    !departureSeen &&
-    !start.Ground &&
-    map.distance(from, coords(start)) > 5000
-  ) {
+  if (map.distance(from, coords(start)) > 0) {
     const lon = from[1] + 360 * Math.round((start.Lon - from[1]) / 360);
     originGap.setLatLngs([[from[0], lon], coords(start)]);
   }
@@ -114,11 +110,11 @@ function drawProgress(origin, destination) {
   $("progressRail").setAttribute("aria-valuenow", percent);
 }
 function drawDestinationLine() {
-  if (!selected || !destinationPoint) {
+  if (!selected || !mapDestination) {
     destinationLine.setLatLngs([]);
     return;
   }
-  const [lat, lon] = destinationPoint;
+  const [lat, lon] = mapDestination;
   // Use the nearest world copy for flights crossing the date line.
   const end = lon + 360 * Math.round((selected.Lon - lon) / 360);
   destinationLine.setLatLngs([coords(selected), [lat, end]]);
@@ -401,7 +397,7 @@ let routeFlight,
   routeController,
   referenceRoute,
   transition;
-let destinationPoint, referenceETA, lookup, departureSeen;
+let mapDestination, destinationPoint, referenceETA, lookup, departureSeen;
 const dashboardZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 function headingToward(p, target) {
   if (!target || p.Track == null) return false;
@@ -528,32 +524,45 @@ function legTransition(points, plane) {
   }
   return null;
 }
-async function showRoute(plane) {
+async function showRoute(plane, newLeg = false) {
   const flight = plane?.Flight;
   const key = plane && `${plane.Hex}:${flight}`;
-  if (key === routeFlight && Date.now() < routeExpiry) return;
+  const changed = key !== routeFlight || newLeg;
+  if (!changed && Date.now() < routeExpiry) return;
   routeController?.abort();
+  routeController = null;
+  if (changed) {
+    drawProgress(null, null);
+    mapDestination = destinationPoint = referenceETA = referenceRoute = null;
+    routeCheck = null;
+    drawDestinationLine();
+  }
   if (key !== routeFlight) {
     firstSample = null;
-    drawProgress(null, null);
     transition = lookup = departureSeen = null;
-    routeCheck = null;
     $("verifyLinks").hidden = true;
   }
-  destinationPoint = referenceETA = null;
-  referenceRoute = null;
   routeFlight = key;
   routeExpiry = Date.now() + 900000;
   const box = $("route");
   box.hidden = !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(flight || "");
   if (box.hidden) return;
   const controller = (routeController = new AbortController());
-  box.textContent = t("Looking up airports…");
+  if (!referenceRoute && !routeCheck?.result?.Source)
+    box.textContent = t("Looking up airports…");
   try {
     const route = await api("route/" + flight + "?coordinates=1&iata=1", {
       signal: controller.signal,
     });
     if (controller.signal.aborted) return;
+    routeController = null;
+    if (
+      referenceRoute &&
+      (!route?.origin?.position || !route?.destination?.position)
+    ) {
+      routeExpiry = Date.now() + 60000;
+      return;
+    }
     if (!route) {
       box.textContent = t("No airport information available");
       renderRoute();
@@ -563,7 +572,9 @@ async function showRoute(plane) {
     renderRoute();
   } catch {
     if (controller.signal.aborted) return;
+    routeController = null;
     routeExpiry = Date.now() + 60000;
+    if (referenceRoute || routeCheck?.result?.Source) return;
     box.textContent = t("Route unavailable. Retrying shortly.");
     renderRoute();
   }
@@ -618,6 +629,8 @@ async function checkFlight(points, p) {
     start = prev.At;
   }
   const key = `${p.Hex}:${p.Flight}:${start}`;
+  // The same aircraft can operate another leg under the same callsign.
+  if (routeCheck && routeCheck.key !== key) showRoute(p, true);
   if (routeCheck?.key === key && routeCheck.until > Date.now()) return;
   const d = new Date(start);
   const date = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
@@ -630,12 +643,23 @@ async function checkFlight(points, p) {
     Date: date,
     Number: "",
   };
-  const state = (routeCheck = { key, v, until: Date.now() + 900000 });
+  const state = (routeCheck ??= { key, v });
+  state.until = Date.now() + 900000;
   updateLinks();
   renderRoute();
   try {
-    const result = await checkRequest(v, "lookup");
+    const result = await checkRequest(state.v, "lookup");
     if (routeCheck === state) {
+      state.error = false;
+      if (state.result?.Source && !result?.Source) {
+        state.until = Date.now() + 60000;
+        return;
+      }
+      if (
+        state.result?.Source === "Manual correction" &&
+        result?.Source !== "Manual correction"
+      )
+        return;
       state.result = result;
       renderRoute();
     }
@@ -751,6 +775,7 @@ $("removeBrave").onclick = () => setSearch(true);
 function renderRoute() {
   updateLinks();
   const checked = routeCheck?.result;
+  if (!referenceRoute && !checked?.Source && routeController) return;
   if (
     !referenceRoute &&
     !transition?.airport &&
@@ -769,6 +794,7 @@ function renderRoute() {
         ? `${t("Web estimate")} · Brave Search`
         : t(checked.Source);
     if (
+      checked.Source !== "Manual correction" &&
       transition &&
       (map.distance(
         transition.point,
@@ -818,6 +844,10 @@ function renderRoute() {
     (transition && !transition.takeoff)
       ? destination?.position
       : null;
+  // Keep available route endpoints visible even when unsuitable for ETA.
+  origin ??= checked?.Origin ?? referenceRoute?.origin;
+  destination ??= checked?.Destination ?? referenceRoute?.destination;
+  mapDestination = destination?.position;
   drawProgress(origin, destination);
   drawDestinationLine();
   renderTimes();
@@ -1430,6 +1460,8 @@ function renderStatus(data) {
       const seconds = {
         "adsb.lol": data.polling.adsb,
         "Airplanes.live": data.polling.airplanes,
+        "ADS-B Exchange": data.polling.exchange,
+        "adsb.fi": data.polling.fi,
       }[k];
       return `${k} · ${t(status)}${seconds ? ` · ${seconds}s` : ""}`;
     })
@@ -1441,6 +1473,7 @@ function renderStatus(data) {
       : ` · ${t("{0} credits left", sky.remaining.toLocaleString(locale))}`;
   const summary = `OpenSky · ${t(sky.status)} · ${data.polling.opensky}s${balance}`;
   $("sources").textContent += "\n" + summary;
+  $("fiSettings").hidden = data.polling.fi !== 0;
   const next = new Date(sky.next);
   $("skyStatus").textContent =
     summary +
@@ -1471,6 +1504,14 @@ function renderStatus(data) {
       ? t("Using the environment key. A saved key takes priority.")
       : t("No API key configured");
   $("removeKey").hidden = !data.keySaved;
+  $("exchangeStatus").textContent = data.exchangeSaved
+    ? data.exchangeEnv
+      ? t("Saved. Clearing this key restores the environment key.")
+      : t("Saved. Clearing this key disables ADS-B Exchange.")
+    : data.exchangeEnv
+      ? t("Using the environment key. A saved key takes priority.")
+      : t("No API key configured");
+  $("removeExchange").hidden = !data.exchangeSaved;
   renderMonitors(data);
 }
 function renderMonitors(data) {
@@ -1783,13 +1824,23 @@ function fillPolling(values) {
   for (const [name, value] of Object.entries(values))
     $("pollForm").elements.namedItem(name).value = value;
 }
+$("fiSettings").onclick = () => {
+  $("pollSettings").click();
+  $("pollForm").elements.namedItem("fi").select();
+};
 $("pollSettings").onclick = () => {
   if (!lastState) return toast(t("Connection error"));
   fillPolling(lastState.polling);
   $("pollDialog").showModal();
 };
 $("pollDefaults").onclick = () =>
-  fillPolling({ adsb: lastState.adsbDefault, airplanes: 12, opensky: 24 });
+  fillPolling({
+    adsb: lastState.adsbDefault,
+    airplanes: 12,
+    opensky: 24,
+    exchange: 30,
+    fi: 20,
+  });
 $("pollCancel").onclick = () => $("pollDialog").close();
 $("pollForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -1822,12 +1873,27 @@ $("keySettings").onclick = () => $("keyDialog").showModal();
 $("cancelKey").onclick = () => $("keyDialog").close();
 $("cancelSky").onclick = () => $("keyDialog").close();
 $("cancelAdsb").onclick = () => $("keyDialog").close();
+$("cancelExchange").onclick = () => $("keyDialog").close();
+$("exchangeForm").onsubmit = (e) => {
+  e.preventDefault();
+  changeKey(false, "exchange-key");
+};
+$("removeExchange").onclick = () => {
+  if (confirm(t("Clear the saved ADS-B Exchange key?")))
+    changeKey(true, "exchange-key");
+};
 $("keyDialog").onclose = () => {
+  $("exchangeForm").reset();
   $("adsbForm").reset();
   $("keyForm").reset();
   $("skyForm").reset();
 };
-const keyForms = { adsb: "adsbForm", airplanes: "keyForm", sky: "skyForm" };
+const keyForms = {
+  adsb: "adsbForm",
+  airplanes: "keyForm",
+  sky: "skyForm",
+  exchange: "exchangeForm",
+};
 for (const provider of Object.keys(keyForms)) {
   $(provider + "Tab").onclick = () => {
     for (const [name, form] of Object.entries(keyForms)) {
@@ -1870,7 +1936,11 @@ async function changeKey(clear, endpoint = "airplanes-key") {
                   }
                 : {
                     key: $(
-                      endpoint === "adsb-key" ? "adsbKey" : "apiKey",
+                      endpoint === "adsb-key"
+                        ? "adsbKey"
+                        : endpoint === "exchange-key"
+                          ? "exchangeKey"
+                          : "apiKey",
                     ).value.trim(),
                   },
             ),

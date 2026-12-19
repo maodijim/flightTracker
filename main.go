@@ -23,22 +23,23 @@ var assets embed.FS
 var schema string
 
 type server struct {
-	focused   map[string]focusLease
-	adsbKey   string
-	adsbAuto  bool
-	polling   intervals
-	busy      sourceMask
-	lastStart [3]time.Time
-	sky       *openSky
-	skySaved  bool
-	pacers    [2]requestPacer
-	writeMu   sync.Mutex
-	db        *pgxpool.Pool
-	mu        sync.RWMutex
-	config    Config
-	savedKey  string
-	status    map[string]string
-	updated   time.Time
+	focused     map[string]focusLease
+	adsbKey     string
+	adsbAuto    bool
+	polling     intervals
+	busy        sourceMask
+	lastStart   [5]time.Time
+	exchangeKey string
+	sky         *openSky
+	skySaved    bool
+	pacers      [5]requestPacer
+	writeMu     sync.Mutex
+	db          *pgxpool.Pool
+	mu          sync.RWMutex
+	config      Config
+	savedKey    string
+	status      map[string]string
+	updated     time.Time
 }
 
 func main() {
@@ -73,6 +74,12 @@ func main() {
 	var raw json.RawMessage
 	var creds skyCredentials
 	err = db.QueryRow(ctx, `INSERT INTO tracker_config(id,settings) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET id=true RETURNING settings,airplanes_key,opensky_id,opensky_secret,polling,adsb_key,adsb_auto`, s.config).Scan(&raw, &s.savedKey, &creds.ID, &creds.Secret, &s.polling, &s.adsbKey, &s.adsbAuto)
+	if err == nil {
+		err = db.QueryRow(ctx, `SELECT exchange_key FROM tracker_config WHERE id`).Scan(&s.exchangeKey)
+	}
+	if s.polling.Exchange == 0 {
+		s.polling.Exchange = 30
+	}
 	if s.adsbAuto {
 		s.polling.ADSB = s.adsbDefault()
 	}
@@ -122,6 +129,8 @@ func main() {
 	mux.HandleFunc("PUT /api/config", s.configure)
 	mux.HandleFunc("PUT /api/polling", s.setPolling)
 	mux.HandleFunc("PUT /api/airplanes-key", s.changeKey)
+	mux.HandleFunc("PUT /api/exchange-key", s.changeKey)
+	mux.HandleFunc("DELETE /api/exchange-key", s.changeKey)
 	mux.HandleFunc("DELETE /api/airplanes-key", s.changeKey)
 	mux.HandleFunc("PUT /api/adsb-key", s.changeKey)
 	mux.HandleFunc("DELETE /api/adsb-key", s.changeKey)
@@ -193,11 +202,19 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 	}
 	s.mu.RLock()
 	adsbKey := s.effectiveADSBKey()
+	exchangeKey := s.effectiveExchangeKey()
+	fiEnabled := s.polling.Fi > 0
 	s.mu.RUnlock()
-	sources := []provider{{"adsb.lol", "https://api.adsb.lol/v2/", adsbKey}}
+	sources := map[int]provider{0: {"adsb.lol", "https://api.adsb.lol/v2/", adsbKey}}
+	if fiEnabled {
+		sources[4] = provider{fiName, "https://opendata.adsb.fi/api/", ""}
+	}
 	status := map[string]string{}
 	if key != "" {
-		sources = append(sources, provider{"Airplanes.live", "https://api.airplanes.live/v2/", key})
+		sources[1] = provider{"Airplanes.live", "https://api.airplanes.live/v2/", key}
+	}
+	if exchangeKey != "" {
+		sources[3] = provider{exchangeName, "https://adsbexchange.com/api/aircraft/v2/", exchangeKey}
 	}
 	type result struct {
 		name   string
@@ -335,7 +352,7 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 	if len(added) > 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource)
+		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource|exchangeSource|fiSource)
 	}
 	reply(w, c)
 }
@@ -351,7 +368,11 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	adsb := r.URL.Path == "/api/adsb-key"
+	exchange := r.URL.Path == "/api/exchange-key"
 	query := `UPDATE tracker_config SET airplanes_key=$1 WHERE id`
+	if exchange {
+		query = `UPDATE tracker_config SET exchange_key=$1 WHERE id`
+	}
 	if adsb {
 		query = `UPDATE tracker_config SET adsb_key=$1 WHERE id`
 	}
@@ -359,7 +380,20 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "密钥更新失败", 500)
 		return
 	}
-	if adsb {
+	if exchange {
+		old := s.effectiveExchangeKey()
+		s.exchangeKey = input.Key
+		if old != s.effectiveExchangeKey() {
+			s.lastStart[3] = time.Time{}
+			p := &s.pacers[3]
+			p.mu.Lock()
+			p.until = time.Time{}
+			p.backoff = 0
+			p.mu.Unlock()
+			s.status = maps.Clone(s.status)
+			delete(s.status, exchangeName)
+		}
+	} else if adsb {
 		old := s.effectiveADSBKey()
 		s.adsbKey = input.Key
 		if s.adsbAuto {
@@ -383,6 +417,8 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	saved := s.savedKey != ""
+	exchangeSaved := s.exchangeKey != ""
+	exchangeEnv := os.Getenv("ADSBEXCHANGE_API_KEY") != ""
 	sky, skySaved := s.sky, s.skySaved
 	poll := s.polling
 	adsbSaved, adsbDefault, adsbAuto := s.adsbKey != "", s.adsbDefault(), s.adsbAuto
@@ -398,8 +434,20 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 		focus = focusLease{}
 	}
 	s.mu.RUnlock()
-	if status != nil && !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
+	if status != nil {
 		status = maps.Clone(status)
+		if poll.Fi == 0 {
+			delete(status, fiName)
+		} else if status[fiName] == "" {
+			status[fiName] = "Collecting…"
+		}
+		if !exchangeSaved && !exchangeEnv {
+			status[exchangeName] = "No API key"
+		} else if status[exchangeName] == "" {
+			status[exchangeName] = "Collecting…"
+		}
+	}
+	if status != nil && !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
 		status["Airplanes.live"] = "No API key"
 	}
 	var planes, events, lastKnown json.RawMessage
@@ -422,12 +470,12 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 		airports[i] = index[a.Airport]
 	}
 	retryAt := map[string]time.Time{}
-	for i, name := range []string{"adsb.lol", "Airplanes.live"} {
+	for i, name := range map[int]string{0: "adsb.lol", 1: "Airplanes.live", 3: exchangeName, 4: fiName} {
 		if until := s.pacers[i].cooldown(); until.After(time.Now()) && status[name] != "No API key" {
 			retryAt[name] = until
 		}
 	}
-	reply(w, map[string]any{"lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
+	reply(w, map[string]any{"exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
 }
 
 func (s *server) recordings(w http.ResponseWriter, r *http.Request) {

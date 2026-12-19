@@ -98,6 +98,9 @@ func (s provider) fetch(path string) ([]Plane, error) {
 }
 
 func (s provider) fetchContext(ctx context.Context, path string) ([]Plane, error) {
+	if s.name == exchangeName && !validKey.MatchString(s.key) {
+		return nil, fmt.Errorf("ADS-B Exchange API key required")
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", s.base+path, nil)
 	if err != nil {
 		return nil, err
@@ -105,7 +108,11 @@ func (s provider) fetchContext(ctx context.Context, path string) ([]Plane, error
 	if s.key != "" {
 		req.Header.Set("X-API-Key", s.key)
 	}
-	res, err := client.Do(req)
+	httpClient := client
+	if s.name == exchangeName {
+		httpClient = &http.Client{Timeout: client.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +146,7 @@ func merge(all map[string]Plane, p Plane) {
 	}
 	if p.Source != old.Source {
 		var names []string
-		for _, name := range []string{"adsb.lol", "Airplanes.live", "OpenSky"} {
+		for _, name := range []string{"adsb.lol", "Airplanes.live", "OpenSky", exchangeName, fiName} {
 			if strings.Contains(p.Source, name) || strings.Contains(old.Source, name) {
 				names = append(names, name)
 			}

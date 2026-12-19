@@ -1,4 +1,13 @@
 const zh = {
+  "adsb.fi · Disabled · Configure": "adsb.fi · 已停用 · 设置",
+  "adsb.fi: 20 seconds by default. Set 0 to disable it. Personal, non-commercial use only.":
+    "adsb.fi：默认每 20 秒采集一次，设置为 0 可停用。仅限个人非商业用途。",
+  "ADS-B Exchange API key": "ADS-B Exchange API 密钥",
+  "Saved. Clearing this key disables ADS-B Exchange.":
+    "已保存。清除后将停用 ADS-B Exchange。",
+  "Clear the saved ADS-B Exchange key?": "清除已保存的 ADS-B Exchange 密钥？",
+  "Requires a direct v2 API key. Default interval: 30 seconds. Each area and callsign batch counts toward your quota.":
+    "需要官方 v2 API 密钥。默认间隔 30 秒。每个区域查询和每批呼号查询都会消耗配额。",
   "Estimated distance progress": "预计航程进度",
   "Assumes ADSBDB destination": "按 ADSBDB 参考目的地估算",
   Webhooks: "消息推送",

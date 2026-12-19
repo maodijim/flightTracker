@@ -167,19 +167,46 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 			return
 		}
 		for _, p := range rows {
-			if flight == "" || p.Flight == flight {
+			if flight == "" || slices.Contains(strings.Split(flight, ","), p.Flight) {
 				planes = append(planes, p)
 				seen[p.Flight] = true
 			}
 		}
 	}
 	for _, a := range c.Areas {
+		if source.name == exchangeName || source.name == fiName {
+			prefix := ""
+			if source.name == fiName {
+				prefix = "v3/"
+			}
+			fetch(fmt.Sprintf("%slat/%.5f/lon/%.5f/dist/%d", prefix, a.Lat, a.Lon, a.Radius), "")
+			if failure != nil {
+				return planes, failure
+			}
+			continue
+		}
 		fetch(fmt.Sprintf("point/%.5f/%.5f/%d", a.Lat, a.Lon, a.Radius), "")
 	}
+	var missing []string
 	for _, f := range c.Flights {
 		if !seen[f] {
+			if source.name == exchangeName {
+				missing = append(missing, f)
+				continue
+			}
+			if source.name == fiName {
+				fetch("v2/callsign/"+f, f)
+				if failure != nil {
+					return planes, failure
+				}
+				continue
+			}
 			fetch("callsign/"+f, f)
 		}
+	}
+	if len(missing) > 0 {
+		joined := strings.Join(missing, ",")
+		fetch("callsign/"+joined, joined)
 	}
 	if failure == nil && len(c.Areas) > 0 {
 		pacer.mu.Lock()

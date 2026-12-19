@@ -24,7 +24,8 @@ func TestRateLimit(t *testing.T) {
 	}))
 	defer upstream.Close()
 	source := provider{"adsb.lol", upstream.URL + "/", "demo"}
-	s := server{polling: intervals{12, 12, 24}}
+	t.Setenv("ADSBEXCHANGE_API_KEY", "")
+	s := server{polling: intervals{12, 12, 24, 30, 0}}
 	config := Config{Areas: []Area{{Lat: 1, Lon: 2, Radius: 10}}, Flights: []string{"SWA4936", "EVA802"}}
 	rows, err := source.collect(context.Background(), config, &s.pacers[0])
 	if len(rows) != 1 || err == nil || time.Until(s.pacers[0].cooldown()) < 119*time.Second {

@@ -123,6 +123,7 @@ article:has(#playback:not([hidden])) #legend {
   white-space: pre-line;
   line-height: 1.7;
 }
+#exchangeKey,
 #adsbKey,
 #apiKey {
   width: 100%;
@@ -191,12 +192,15 @@ article:has(#playback:not([hidden])) #legend {
   white-space: pre-line;
 }
 #keyDialog nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 0;
 }
 #keyDialog nav button {
   padding-inline: 4px;
   font-size: 13px;
 }
+#exchangeForm button,
 #adsbForm button,
 #keyForm button,
 #skyForm button {

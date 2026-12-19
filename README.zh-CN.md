@@ -2,6 +2,12 @@
 
 [English](README.md) | 简体中文
 
+**FlightTracker** 是一款可自行部署的航班追踪工具，能将多个数据源提供的实时飞机位置汇集到同一张 OpenStreetMap 地图上。你可以按呼号追踪航班，同时监控多个机场周边的空中交通，并通过浏览器、Telegram、Slack 或 Discord 接收起降通知。
+
+你可以搜索和回放服务器记录的飞行轨迹，也可以导入 adsb.lol 每日归档，查看更早的航班。[使用 Docker Compose 快速部署](#快速开始)后，无需 API 密钥即可使用 adsb.lol 数据。
+
+![FlightTracker 展示旧金山湾区的 DAL335 航迹和附近飞机](docs/dashboard.png)
+
 ### 导入 adsb.lol 每日归档
 
 下载同一实例、同一天的[全部分卷](https://www.adsb.lol/docs/open-data/historical)。在「历史记录 → 导入每日归档」中选择全部分卷、合并的 `.tar` 或 gzip 压缩的 `trace_full_*.json`。可选择全部飞机、指定十六进制地址、已追踪呼号或已保存的监控区域。按开始时的设置筛选，任一采样点匹配即保存该飞机全天轨迹。进度按扫描字节数计算。可以关闭历史窗口，请保持浏览器标签页打开。取消后保留已保存的轨迹。
@@ -15,8 +21,6 @@ cat v2026.12.18-planes-readsb-prod-0.tar.?? | docker compose run --rm -T tracker
 每天需预留数 GB 及 PostgreSQL 额外空间。每架飞机单独提交，重复导入会覆盖同一飞机同一 UTC 日期的轨迹。仅导入飞机轨迹，长期保留，不触发实时事件。来源：[adsb.lol](https://www.adsb.lol/) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。
 
 FlightTracker 使用 Go 1.27、PostgreSQL、PostGIS 和 Leaflet。前端资源随 Go 可执行文件一起发布。两种底图均使用 OpenStreetMap 在线瓦片，深色效果由浏览器本地渲染。
-
-![FlightTracker 展示旧金山湾区的 DAL335 航迹和附近飞机](docs/dashboard.png)
 
 *仪表盘示例使用模拟航班数据。地图 © [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)。*
 
@@ -48,12 +52,17 @@ Compose 会等待数据库就绪后再启动应用，随后通过 `/api/state` �
 ```dotenv
 POSTGRES_PASSWORD=请替换为随机密码
 AIRPLANES_API_KEY=
+ADSBEXCHANGE_API_KEY=
 ADSB_LOL_API_KEY=
 OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-点击仪表盘左下角的「API 密钥」，即可分别保存、更换或清除 adsb.lol、Airplanes.live 和 OpenSky 凭据。系统优先使用在仪表盘中保存的凭据，清除后改用对应环境变量。均未配置时，只查询 adsb.lol。
+点击「API 密钥」管理 adsb.lol、Airplanes.live、ADS-B Exchange 和 OpenSky 凭据。仪表盘保存的凭据优先，清除后改用环境变量。
+
+[adsb.fi](https://adsb.fi/) 默认启用，每 20 秒采集一次，无需密钥。在「采集频率」中可设置 10–3600 秒，设为 0 可停用。根据[使用条款](https://github.com/adsbfi/opendata)，仅限个人非商业用途，每秒最多请求一次。
+
+ADS-B Exchange 需要[官方 v2 密钥](https://adsbexchange.com/api/aircraft/v2/docs)（`X-API-Key`）。默认间隔 30 秒，每个区域请求一次，其余呼号合并请求一次。启用前请根据套餐配额调整采集频率。
 
 密钥以明文保存在 PostgreSQL 中，接口仅返回是否已配置密钥。请限制对仪表盘、数据库和备份的访问。
 

@@ -62,6 +62,7 @@
         <div id="list"></div>
         <footer>
           <span id="sources"></span>
+          <button type="button" id="fiSettings" hidden data-i18n>adsb.fi · Disabled · Configure</button>
           <div class="sourceActions">
             <button id="historyButton" data-i18n>History</button>
             <button id="hookSettings" data-i18n>Webhooks</button>
@@ -88,7 +89,14 @@
           <small id="nearby" hidden></small>
           <div id="flightProgress" hidden>
             <button id="progressFrom"></button>
-            <div id="progressRail" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span>✈︎</span></div>
+            <div
+              id="progressRail"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <span>✈︎</span>
+            </div>
             <button id="progressTo"></button>
           </div>
           <div id="route" aria-live="polite" hidden></div>
@@ -331,6 +339,24 @@
             step="1"
         /></label>
         <label
+          ><a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>
+          <input name="fi" type="number" required min="0" max="3600" step="1"
+        /></label>
+        <p data-i18n>
+          adsb.fi: 20 seconds by default. Set 0 to disable it.
+          Personal, non-commercial use only.
+        </p>
+        <label
+          >ADS-B Exchange
+          <input
+            name="exchange"
+            type="number"
+            required
+            min="10"
+            max="3600"
+            step="1"
+        /></label>
+        <label
           >OpenSky
           <input
             name="opensky"
@@ -359,7 +385,30 @@
           Airplanes.live
         </button>
         <button type="button" id="skyTab">OpenSky</button>
+        <button type="button" id="exchangeTab">ADS-B Exchange</button>
       </nav>
+      <form id="exchangeForm" hidden>
+        <h3 data-i18n>ADS-B Exchange API key</h3>
+        <p id="exchangeStatus"></p>
+        <input
+          type="password"
+          id="exchangeKey"
+          placeholder="Paste a new API key"
+          aria-label="ADS-B Exchange API key"
+          autocomplete="off"
+          required
+          maxlength="1000"
+        />
+        <p data-i18n>
+          Requires a direct v2 API key. Default interval: 30 seconds. Each area
+          and callsign batch counts toward your quota.
+        </p>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="removeExchange" data-i18n>
+          Clear saved key
+        </button>
+        <button type="button" id="cancelExchange" data-i18n>Cancel</button>
+      </form>
       <form id="adsbForm" hidden>
         <h3 data-i18n>adsb.lol API key</h3>
         <p id="adsbStatus"></p>

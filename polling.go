@@ -20,14 +20,29 @@ func (s *server) adsbDefault() int {
 	return 12
 }
 
+const exchangeName = "ADS-B Exchange"
+const fiName = "adsb.fi"
+
+func (s *server) effectiveExchangeKey() string {
+	if s.exchangeKey != "" {
+		return s.exchangeKey
+	}
+	return os.Getenv("ADSBEXCHANGE_API_KEY")
+}
+
 type intervals struct {
 	ADSB      int `json:"adsb"`
 	Airplanes int `json:"airplanes"`
 	OpenSky   int `json:"opensky"`
+	Exchange  int `json:"exchange"`
+	Fi        int `json:"fi"`
 }
 
 func (p intervals) valid() bool {
-	return p.ADSB >= 10 && p.ADSB <= 3600 && p.Airplanes >= 10 && p.Airplanes <= 3600 && p.OpenSky >= 24 && p.OpenSky <= 3600
+	if p.Fi != 0 && (p.Fi < 10 || p.Fi > 3600) {
+		return false
+	}
+	return p.ADSB >= 10 && p.ADSB <= 3600 && p.Airplanes >= 10 && p.Airplanes <= 3600 && p.OpenSky >= 24 && p.OpenSky <= 3600 && p.Exchange >= 10 && p.Exchange <= 3600
 }
 
 type sourceMask uint8
@@ -36,13 +51,21 @@ const (
 	adsbSource sourceMask = 1 << iota
 	airplanesSource
 	skySource
+	exchangeSource
+	fiSource
 )
 
 // Called under s.mu. Measure intervals between starts, excluding ad hoc lookups.
 func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 	var ready sourceMask
-	for i, seconds := range []int{s.polling.ADSB, s.polling.Airplanes, s.polling.OpenSky} {
+	for i, seconds := range []int{s.polling.ADSB, s.polling.Airplanes, s.polling.OpenSky, s.polling.Exchange, s.polling.Fi} {
+		if seconds == 0 {
+			continue
+		}
 		bit := sourceMask(1 << i)
+		if bit == exchangeSource && s.effectiveExchangeKey() == "" {
+			continue
+		}
 		if i < len(s.pacers) && now.Before(s.pacers[i].cooldown()) {
 			continue
 		}
@@ -63,7 +86,7 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 }
 
 func (s *server) setPolling(w http.ResponseWriter, r *http.Request) {
-	var p intervals
+	p := intervals{Exchange: 30, Fi: 20}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&p) != nil || !p.valid() {
 		http.Error(w, "无效参数", 400)
 		return
