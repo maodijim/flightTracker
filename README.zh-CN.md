@@ -4,6 +4,10 @@
 
 FlightTracker 使用 Go 1.27、PostgreSQL、PostGIS 和 Leaflet。前端资源随 Go 可执行文件一起发布。两种底图均使用 OpenStreetMap 在线瓦片，深色效果由浏览器本地渲染。
 
+![FlightTracker 展示旧金山湾区的 DAL335 航迹和附近飞机](docs/dashboard.png)
+
+*仪表盘示例使用模拟航班数据。地图 © [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)。*
+
 ## 快速开始
 
 ### 使用 Docker Compose 启动

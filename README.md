@@ -4,6 +4,10 @@ English | [简体中文](README.zh-CN.md)
 
 FlightTracker uses Go 1.27, PostgreSQL with PostGIS, and Leaflet. The Go binary includes the frontend assets. Both map themes use OpenStreetMap tiles. The browser applies the dark theme locally.
 
+![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
+
+*Example dashboard with simulated flight data. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).*
+
 ## Getting started
 
 ### Run with Docker Compose
