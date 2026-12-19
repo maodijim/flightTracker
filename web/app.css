@@ -1,3 +1,123 @@
+#importForm {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#importForm :is(input, select, progress) {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--a);
+}
+#importStatus {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+#archive {
+  width: 580px;
+  max-width: 96vw;
+  max-height: 90dvh;
+  padding: clamp(16px, 4vw, 26px);
+  line-height: 1.45;
+}
+#archive h3 {
+  margin: 0 0 18px;
+}
+#archive details {
+  border: 1px solid #354a5e;
+  border-radius: 10px;
+  padding: 0 16px;
+  margin-bottom: 14px;
+}
+#archive summary {
+  padding: 13px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+#archive details[open] {
+  padding-bottom: 16px;
+}
+#archive details[open] summary {
+  border-bottom: 1px solid #354a5e;
+  margin-bottom: 16px;
+}
+#archive h4 {
+  margin: 24px 0 14px;
+  font-size: 16px;
+}
+#archive label[for="historySource"],
+#importForm label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 0 8px;
+}
+#archive select {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: #0a1520;
+  border: 1px solid #354a5e;
+  border-radius: 8px;
+  padding: 10px;
+}
+@media (max-width: 500px) {
+  #retentionForm label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 88px;
+  }
+  #archive details {
+    padding-inline: 12px;
+  }
+}
+#historySearch {
+  display: flex;
+  margin-top: 12px;
+  gap: 10px;
+}
+#recordings {
+  max-height: 45dvh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+#recordings button {
+  width: 100%;
+  margin-bottom: 9px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+}
+#replaySelected {
+  margin-top: 8px;
+  width: 100%;
+  color: var(--a);
+}
+#playback {
+  position: absolute;
+  z-index: 510;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  width: min(480px, 94%);
+  text-align: center;
+}
+#frameInfo {
+  display: block;
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+#seek {
+  width: 100%;
+  padding: 0;
+  accent-color: var(--a);
+}
+article:has(#playback:not([hidden])) #legend {
+  display: none;
+}
 #sources {
   flex: 1;
   white-space: pre-line;
@@ -6,6 +126,38 @@
 #adsbKey,
 #apiKey {
   width: 100%;
+}
+#hookDialog {
+  width: min(440px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  line-height: 1.5;
+}
+#hookForm {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#hookForm label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+#hookForm [hidden] {
+  display: none;
+}
+#hookChannel {
+  background: #0a1520;
+  color: inherit;
+  font: inherit;
+  padding: 10px;
+  border: 1px solid #354a5e;
+  border-radius: 8px;
+}
+#hookForm div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .sourceActions {
   display: grid;
@@ -26,7 +178,11 @@
   width: 390px;
   max-width: 95vw;
 }
-#route a {display:block; color:var(--a); margin-top:6px;}
+#route a {
+  display: block;
+  color: var(--a);
+  margin-top: 6px;
+}
 #skyForm a {
   color: var(--a);
 }
@@ -346,6 +502,32 @@ i:nth-of-type(3) {
 #legend {
   max-width: calc(100% - 25px);
 }
+#verifyLinks a,
+#routeDialog a {
+  color: var(--a);
+  margin-right: 10px;
+}
+#verifyLinks button {
+  width: 100%;
+  margin: 8px 0;
+}
+#routeDialog {
+  width: min(440px, 94vw);
+  line-height: 1.5;
+  max-height: 90dvh;
+  overflow: auto;
+}
+#routeDialog summary {
+  cursor: pointer;
+  padding: 16px 0;
+  color: var(--a);
+}
+#routeDialog button {
+  margin: 3px 0;
+}
+#routeDialog label input {
+  max-width: 55%;
+}
 #card {
   top: 68px;
   right: 16px;
@@ -378,6 +560,40 @@ i:nth-of-type(3) {
 #callsign {
   color: #ffc45e;
   font: bold 18px monospace;
+}
+#flightProgress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 0 16px;
+}
+#flightProgress button {
+  padding: 0;
+  background: none;
+  border: none;
+  font-size: 20px;
+  font-weight: 600;
+}
+#flightProgress button:hover {
+  text-decoration: underline;
+}
+#progressRail {
+  flex: 1;
+  height: 3px;
+  position: relative;
+  background: linear-gradient(
+    to right,
+    #62eb96 var(--progress),
+    #516172 var(--progress)
+  );
+}
+#progressRail span {
+  position: absolute;
+  top: 50%;
+  left: var(--progress);
+  transform: translate(-50%, -50%);
+  color: #62eb96;
+  font: 22px/1 sans-serif;
 }
 #route {
   margin: 10px 0;

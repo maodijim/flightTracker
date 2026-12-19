@@ -63,6 +63,8 @@
         <footer>
           <span id="sources"></span>
           <div class="sourceActions">
+            <button id="historyButton" data-i18n>History</button>
+            <button id="hookSettings" data-i18n>Webhooks</button>
             <button id="pollSettings" data-i18n>Polling</button>
             <button id="keySettings" data-i18n>API key</button>
           </div>
@@ -84,7 +86,21 @@
           <button id="close" aria-label="Close flight details">×</button>
           <div id="callsign"></div>
           <small id="nearby" hidden></small>
+          <div id="flightProgress" hidden>
+            <button id="progressFrom"></button>
+            <div id="progressRail" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span>✈︎</span></div>
+            <button id="progressTo"></button>
+          </div>
           <div id="route" aria-live="polite" hidden></div>
+          <div id="verifyLinks" hidden>
+            <a id="googleFlight" target="_blank" rel="noopener noreferrer"
+              >Google ↗</a
+            >
+            <a id="statsFlight" target="_blank" rel="noopener noreferrer"
+              >FlightStats ↗</a
+            >
+            <button id="editRoute" data-i18n>Check or correct route</button>
+          </div>
           <div id="timing" hidden>
             <div id="flightTimes"></div>
             <small id="timeNote"></small>
@@ -93,10 +109,201 @@
             </button>
           </div>
           <div id="detail"></div>
+          <button id="replaySelected" data-i18n>Replay track</button>
           <button id="follow" data-i18n>Track this callsign</button>
+        </div>
+        <div id="playback" hidden>
+          <output id="frameInfo"></output>
+          <input
+            id="seek"
+            aria-label="Recording position"
+            type="range"
+            min="0"
+            value="0"
+          />
+          <button id="play" data-i18n>Play</button>
+          <button id="exitReplay" data-i18n>Back to live</button>
         </div>
       </article>
     </main>
+    <dialog id="hookDialog">
+      <h3 data-i18n>Server alerts</h3>
+      <p data-i18n>
+        Receive takeoff and landing alerts for tracked callsigns, or monitoring
+        areas when the watchlist is empty. The server sends alerts even with
+        this tab closed.
+      </p>
+      <form id="hookForm">
+        <select id="hookChannel" aria-label="Channel">
+          <option value="telegram">Telegram</option>
+          <option value="slack">Slack</option>
+          <option value="discord">Discord</option>
+        </select>
+        <small id="hookState"></small>
+        <label
+          ><span id="hookPrompt"></span
+          ><input type="password" required id="hookSecret" autocomplete="off"
+        /></label>
+        <label id="chatLabel"
+          >Chat ID<input id="hookChat" autocomplete="off" required
+        /></label>
+        <div>
+          <button data-i18n>Save</button>
+          <button id="hookTest" type="button" data-i18n>Send test</button>
+          <button id="hookRemove" type="button" data-i18n>Remove</button>
+        </div>
+      </form>
+      <p id="hookResult" role="status"></p>
+      <button id="closeHooks" data-i18n>Close</button>
+    </dialog>
+    <dialog id="routeDialog">
+      <h3 id="routeTitle"></h3>
+      <label
+        ><span data-i18n>Departure date</span
+        ><input type="date" id="flightDate" required
+      /></label>
+      <small data-i18n
+        >Defaults to your local date at takeoff or first sighting. Adjust for
+        the departure airport.</small
+      >
+      <p id="externalChecks"></p>
+      <form id="correction">
+        <label
+          ><span data-i18n>Origin</span
+          ><input
+            id="correctFrom"
+            required
+            pattern="[A-Za-z0-9]{3,4}"
+            placeholder="IATA / ICAO"
+        /></label>
+        <label
+          ><span data-i18n>Destination</span
+          ><input
+            id="correctTo"
+            required
+            pattern="[A-Za-z0-9]{3,4}"
+            placeholder="IATA / ICAO"
+        /></label>
+        <button data-i18n>Save route</button>
+        <button type="button" id="clearRoute" data-i18n>
+          Clear correction
+        </button>
+      </form>
+      <details>
+        <summary data-i18n>Automatic web search</summary>
+        <p data-i18n>
+          Brave Search uses the flight number and date. Requests may cost money.
+          Set 0 to disable.
+        </p>
+        <form id="braveForm">
+          <label
+            >Brave API key<input
+              type="password"
+              autocomplete="off"
+              id="braveKey"
+          /></label>
+          <label
+            ><span data-i18n>Daily limit (UTC)</span
+            ><input type="number" min="0" max="1000" required id="braveLimit"
+          /></label>
+          <p id="braveUsage"></p>
+          <button data-i18n>Save</button>
+          <button type="button" id="removeBrave" data-i18n>Remove key</button>
+        </form>
+      </details>
+      <p id="routeError" role="status"></p>
+      <button id="closeRoute" data-i18n>Close</button>
+    </dialog>
+    <dialog id="archive">
+      <h3 data-i18n>History</h3>
+      <details id="retentionSettings">
+        <summary data-i18n>Database retention</summary>
+        <form id="retentionForm">
+          <label
+            ><span data-i18n>Positions (days)</span
+            ><input name="Positions" type="number" min="1" max="3650" required
+          /></label>
+          <label
+            ><span data-i18n>Flight events (days)</span
+            ><input name="Events" type="number" min="1" max="3650" required
+          /></label>
+          <label
+            ><span data-i18n>Days since import (0 = unlimited)</span
+            ><input name="Archives" type="number" min="0" max="3650" required
+          /></label>
+          <p data-i18n>
+            Hourly cleanup permanently deletes expired records for all users.
+          </p>
+          <button id="saveRetention" disabled data-i18n>Save</button>
+          <output id="retentionStatus"></output>
+        </form>
+      </details>
+      <details id="importDetails">
+        <summary data-i18n>Import daily archive</summary>
+        <a
+          href="https://github.com/adsblol/globe_history/releases"
+          target="_blank"
+          rel="noopener"
+          >adsb.lol · ODbL 1.0 ↗</a
+        >
+        <p data-i18n>
+          Select all parts of one release (.aa, .ab, …), a tar, or a compressed
+          trace. Keep this tab open. Cancel keeps saved aircraft.
+        </p>
+        <form id="importForm">
+          <input type="file" multiple required id="parts" />
+          <small id="importDate"></small>
+          <label
+            ><span data-i18n>Import scope</span>
+            <select id="scope">
+              <option value="all" data-i18n>All aircraft</option>
+              <option value="one" data-i18n>Specific aircraft</option>
+              <option value="tracked" data-i18n>Tracked callsigns</option>
+              <option value="areas" data-i18n>
+                Aircraft in monitoring areas
+              </option>
+            </select>
+          </label>
+          <small data-i18n
+            >Each matching aircraft saves its full day. Worldwide imports may
+            use several GB.</small
+          >
+          <input
+            hidden
+            disabled
+            required
+            id="importHex"
+            placeholder="ICAO24 · ac6364"
+            pattern="~?[a-fA-F0-9]{6}"
+          />
+          <button id="importSubmit" data-i18n>Start import</button>
+          <button type="button" id="cancelImport" hidden data-i18n>
+            Cancel import
+          </button>
+          <progress hidden id="importProgress" max="100"></progress>
+          <output id="importStatus"></output>
+        </form>
+      </details>
+      <h4 data-i18n>Search flight history</h4>
+      <label for="historySource" data-i18n>Recording source</label>
+      <select id="historySource">
+        <option value="all" data-i18n>All recordings</option>
+        <option value="history" data-i18n>Live recordings</option>
+        <option value="imports" data-i18n>Imported archives</option>
+      </select>
+      <form id="historySearch">
+        <input
+          id="query"
+          placeholder="Callsign, hex, registration, model or operator"
+          aria-label="Callsign, hex, registration, model or operator"
+          maxlength="80"
+        />
+        <button data-i18n>Search</button>
+      </form>
+      <p data-i18n>Up to 100 matches per source · Local time</p>
+      <div id="recordings"></div>
+      <button id="closeArchive" data-i18n>Close</button>
+    </dialog>
     <dialog id="pollDialog" aria-labelledby="pollTitle">
       <form id="pollForm">
         <h3 id="pollTitle" data-i18n>Polling intervals</h3>

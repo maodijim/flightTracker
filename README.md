@@ -2,6 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
+### Import adsb.lol daily archives
+
+Download all parts of one [daily release](https://www.adsb.lol/docs/open-data/historical) from a single instance. In **History → Import daily archive**, select the parts together, a joined `.tar`, or a gzip-compressed `trace_full_*.json`. Choose all aircraft, one hex address, tracked callsigns, or saved monitoring areas. One matching sample selects the aircraft's entire day. Filters use settings at import start. Keep the tab open; you can close History. Cancellation preserves saved traces. Progress measures archive bytes scanned. Search **Imported archives** by callsign, registration or hex to replay.
+
+For all aircraft, build the current Compose project and stream the parts in order (example):
+
+```sh
+cat v2026.12.18-planes-readsb-prod-0.tar.?? | docker compose run --rm -T tracker import-archive
+```
+
+Allow several GB per day plus PostgreSQL overhead. Each aircraft is committed separately; rerunning replaces the same aircraft and UTC day. Imports survive the seven-day cleanup and do not generate live events. Only aircraft traces are loaded. Source: [adsb.lol](https://www.adsb.lol/) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+
 FlightTracker uses Go 1.27, PostgreSQL with PostGIS, and Leaflet. The Go binary includes the frontend assets. Both map themes use OpenStreetMap tiles. The browser applies the dark theme locally.
 
 ![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
@@ -80,8 +92,10 @@ The server downloads the OurAirports directory in the background at startup and 
 
 - **Monitor an area.** By default, FlightTracker monitors a 35-nautical-mile radius around Hong Kong International Airport. Keep 1–4 areas. Click **+ Add area** or **Edit** to use your current location, enter coordinates, or select the map center. Set the radius from 1 to 250 nautical miles. Browser geolocation and system notifications require localhost or HTTPS.
 - **Track a flight.** Add up to five ADS-B callsigns such as `CPA100` one at a time. Select a callsign to follow it on the map, even outside all monitored areas. FlightTracker does not currently convert IATA flight numbers printed on tickets. Area monitoring continues during tracking. FlightTracker merges reports by aircraft address, uses the latest position, and fills in missing identification details. Aircraft disappear from the live list after more than 60 seconds without an update.
-- **View a flight path.** Click an aircraft to see positions recorded by this instance over the past 24 hours. Gaps longer than five minutes break the track line. FlightTracker cannot recover positions from before collection began or outside signal coverage. It retains positions and events for about seven days.
-- **Review takeoffs and landings.** The event log shows the 50 most recent events. FlightTracker infers events from changes in the `alt_baro` ground flag between reports for the same aircraft received within 90 seconds of each other. Missing or erroneous signals can cause missed events or false reports. Use this information for observation only.
+- **View a flight path.** Click an aircraft to see the past 24 hours. Dotted yellow lines bridge gaps over five minutes.
+- **History → Database retention** sets separate limits for positions and events (1–3650 days, default 7 each) and archives (days since latest import, 0 for unlimited by default). Settings apply to everyone. Hourly cleanup permanently deletes expired records.
+- **Review takeoffs and landings.** The latest 50 events use ground-state changes within 90 seconds. After a longer gap (up to 30 minutes), a ground report from the same aircraft can recover a landing when the previous callsign was known, the new callsign matches or is absent, and the displacement is plausible (up to 100 NM). The timestamp is when ground status was observed. Missing or incorrect reports can still cause missed or false alerts.
+- **Webhooks** sends server alerts independently of the browser. Select Telegram (bot token from @BotFather and chat ID; start the bot in your chat first), Slack (Incoming Webhook URL), or Discord (channel webhook URL). Save each separately, then use **Send test**. All enabled channels receive tracked callsigns, or events in saved areas with an empty watchlist. The server retries failed deliveries up to five total attempts; duplicates are possible. Credentials are shared and stored unencrypted in PostgreSQL. Keep the dashboard private.
 - **Receive notifications.** Keep the page open after enabling notifications. Alerts cover all tracked callsigns, or all monitoring areas when the watchlist is empty. If the browser suspends the page, alerts may arrive late or be missed.
 
 ## GitHub Packages container image
