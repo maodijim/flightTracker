@@ -1,4 +1,23 @@
 const zh = {
+  "Polling & request limits": "采集频率与请求上限",
+  "Counts reset at midnight UTC and on the first of each month. Limits count position requests, including retries, in this installation. Provider credits may differ.":
+    "按 UTC 每日零点和每月 1 日重置。统计本实例的位置请求，含重试。服务商计费额度可能不同。",
+  "Area interval 0 follows the base interval. Limits of 0 are unlimited. Fallback only checks tracked flights after the signal gap. Daily estimates assume continuous polling and exclude extra lookups.":
+    "区域间隔为 0 时跟随基础间隔。请求上限为 0 表示不限。仅补查模式会在失联达到设定时长后查询追踪航班。预估按全天连续采集计算，不含额外查询。",
+  Mode: "模式",
+  "Areas only": "仅监控区域",
+  "Fallback only": "仅失联补查",
+  "Base interval (s)": "基础间隔（秒）",
+  "Area interval (s)": "区域间隔（秒）",
+  "Signal gap (s)": "失联时长（秒）",
+  "Daily limit": "每日请求上限",
+  "Monthly limit": "每月请求上限",
+  "Today: {0} · Month: {1}": "今日：{0} 次 · 本月：{1} 次",
+  "Scheduled estimate: {0}/day": "预计定时请求：{0} 次/天",
+  "Remaining now: {0}": "当前剩余：{0} 次",
+  "Minimum nonzero interval: {0}s": "非零间隔至少为 {0} 秒",
+  Standby: "待命",
+  "Request limit reached": "已达请求上限",
   Disabled: "已停用",
   "No tracked flights": "暂无追踪航班",
   "Tracked callsigns only": "仅追踪呼号",

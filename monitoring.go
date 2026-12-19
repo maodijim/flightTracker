@@ -125,6 +125,9 @@ func (p *requestPacer) fetch(ctx context.Context, source provider, path string) 
 	if err := p.wait(ctx); err != nil {
 		return nil, err
 	}
+	if err := reserve(ctx, source.name); err != nil {
+		return nil, err
+	}
 	rows, err := source.fetchContext(ctx, path)
 	if limit, ok := err.(*rateLimit); ok {
 		p.mu.Lock()
@@ -159,9 +162,13 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 	}
 	var planes []Plane
 	var failure error
+	areas := c.Areas
+	if source.name == fiName || source.name == "adsb.lol" || source.name == "Airplanes.live" {
+		areas = mergedAreas(c.Areas)
+	}
 	seen := map[string]bool{}
 	fetch := func(path, flight string) {
-		if _, limited := failure.(*rateLimit); limited {
+		if _, limited := failure.(*rateLimit); limited || errors.Is(failure, errQuota) {
 			return
 		}
 		rows, err := pacer.fetch(ctx, source, path)
@@ -170,13 +177,16 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 			return
 		}
 		for _, p := range rows {
+			if flight == "" && len(areas) < len(c.Areas) && !slices.Contains(c.Flights, p.Flight) && !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
+				continue
+			}
 			if flight == "" || slices.Contains(strings.Split(flight, ","), p.Flight) {
 				planes = append(planes, p)
 				seen[p.Flight] = true
 			}
 		}
 	}
-	for _, a := range c.Areas {
+	for _, a := range areas {
 		if source.name == exchangeName || source.name == fiName {
 			prefix := ""
 			if source.name == fiName {

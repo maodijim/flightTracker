@@ -51,6 +51,9 @@ func TestFocusArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec(ctx, `DISCARD TEMP`)
+	if _, err = db.Exec(ctx, `CREATE TEMP TABLE request_usage(provider text PRIMARY KEY,day date,today int,month_count int)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(ctx, `CREATE TEMP TABLE aircraft_metadata(mode_s text PRIMARY KEY,registration text,manufacturer text,type text,icao_type text,operator text,country text,operator_code text,updated_at timestamptz default now())`); err != nil {
 		t.Fatal(err)
 	}

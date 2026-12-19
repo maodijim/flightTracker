@@ -69,7 +69,8 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 			continue
 		}
 		bit := sourceMask(1 << i)
-		if bit == fr24Source && (s.fr24Token() == "" || (len(s.config.Flights) == 0 && s.polling.FR24Areas == 0)) {
+		rule := s.policy(i)
+		if rule.Mode == "disabled" || bit == fr24Source && s.fr24Token() == "" {
 			continue
 		}
 		if bit == exchangeSource && s.effectiveExchangeKey() == "" {
@@ -78,7 +79,7 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 		if i < len(s.pacers) && now.Before(s.pacers[i].cooldown()) {
 			continue
 		}
-		if s.busy&bit != 0 || now.Sub(s.lastStart[i]) < time.Duration(seconds)*time.Second {
+		if s.busy&bit != 0 {
 			continue
 		}
 		if bit == airplanesSource && !airplanesEnabled {
@@ -87,27 +88,56 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 		if bit == skySource && (s.sky == nil || now.Before(s.sky.snapshot().Next)) {
 			continue
 		}
-		ready |= bit
-		s.lastStart[i] = now
+		area := rule.Area
+		if area == 0 {
+			area = seconds
+		}
+		track := rule.Mode != "area" && (len(s.config.Flights) > 0 || len(s.config.Areas) == 0)
+		if rule.Mode == "fallback" {
+			track = false
+			for _, f := range s.config.Flights {
+				if seen := s.seen[f]; !seen.IsZero() && now.Sub(seen) >= time.Duration(rule.Delay)*time.Second {
+					track = true
+					break
+				}
+			}
+		}
+		if track && now.Sub(s.lastStart[i]) >= time.Duration(seconds)*time.Second {
+			s.lastStart[i] = now
+			ready |= bit
+		}
+		if (rule.Mode == "all" || rule.Mode == "area") && now.Sub(s.areaStart[i]) >= time.Duration(area)*time.Second {
+			s.areaStart[i] = now
+			ready |= bit
+		}
 	}
 	s.busy |= ready
 	return ready
 }
 
 func (s *server) setPolling(w http.ResponseWriter, r *http.Request) {
-	p := intervals{Exchange: 30, Fi: 20}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&p) != nil || !p.valid() {
+	var input struct {
+		intervals
+		Rules policies `json:"rules"`
+	}
+	input.intervals = intervals{Exchange: 30, Fi: 20}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || !input.valid() || !input.Rules.valid() {
 		http.Error(w, "无效参数", 400)
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p := input.intervals
+	if input.Rules == nil {
+		input.Rules = s.rules
+	}
 	auto := p.ADSB == s.adsbDefault()
-	if _, err := s.db.Exec(r.Context(), `UPDATE tracker_config SET polling=$1,adsb_auto=$2 WHERE id`, p, auto); err != nil {
+	if _, err := s.db.Exec(r.Context(), `UPDATE tracker_config SET polling=$1,adsb_auto=$2,source_rules=$3 WHERE id`, p, auto, input.Rules); err != nil {
 		fail(w, err)
 		return
 	}
 	s.polling = p
+	s.rules = input.Rules
 	s.adsbAuto = auto
 	reply(w, p)
 }

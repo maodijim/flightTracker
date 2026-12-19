@@ -328,73 +328,26 @@
     </dialog>
     <dialog id="pollDialog" aria-labelledby="pollTitle">
       <form id="pollForm">
-        <h3 id="pollTitle" data-i18n>Polling intervals</h3>
+        <h3 id="pollTitle" data-i18n>Polling &amp; request limits</h3>
         <p data-i18n>
-          Seconds between requests for each source. Changes apply to all users.
+          Counts reset at midnight UTC and on the first of each month. Limits
+          count position requests, including retries, in this installation.
+          Provider credits may differ.
         </p>
-        <label
-          >adsb.lol
-          <input
-            name="adsb"
-            type="number"
-            required
-            min="10"
-            max="3600"
-            step="1"
-        /></label>
-        <label
-          >Airplanes.live
-          <input
-            name="airplanes"
-            type="number"
-            required
-            min="10"
-            max="3600"
-            step="1"
-        /></label>
-        <label
-          ><a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>
-          <input name="fi" type="number" required min="0" max="3600" step="1"
-        /></label>
+        <p data-i18n>
+          Area interval 0 follows the base interval. Limits of 0 are unlimited.
+          Fallback only checks tracked flights after the signal gap. Daily
+          estimates assume continuous polling and exclude extra lookups.
+        </p>
+        <div id="providerRules"></div>
         <p data-i18n>
           adsb.fi: 20 seconds by default. Set 0 to disable it. Personal,
           non-commercial use only.
         </p>
-        <label
-          >Flightradar24
-          <input name="fr24" type="number" required min="0" max="3600" step="1"
-        /></label>
-        <label
-          >FR24
-          <select name="fr24Areas">
-            <option value="0" data-i18n>Tracked callsigns only</option>
-            <option value="1" data-i18n>Callsigns and areas</option>
-          </select>
-        </label>
         <p data-i18n>
           FR24: 0 disables polling. Set 10–3600 seconds to enable. Area queries
           can consume credits quickly (up to 50 results per box).
         </p>
-        <label
-          >ADS-B Exchange
-          <input
-            name="exchange"
-            type="number"
-            required
-            min="10"
-            max="3600"
-            step="1"
-        /></label>
-        <label
-          >OpenSky
-          <input
-            name="opensky"
-            type="number"
-            required
-            min="24"
-            max="3600"
-            step="1"
-        /></label>
         <p data-i18n>
           10–3600 seconds (OpenSky: 24–3600). OpenSky credit limits may delay
           requests.
@@ -402,9 +355,11 @@
         <p data-i18n>
           Positions older than 60 seconds disappear until the next update.
         </p>
-        <button class="accent" data-i18n>Save</button>
-        <button type="button" id="pollDefaults" data-i18n>Defaults</button>
-        <button type="button" id="pollCancel" data-i18n>Cancel</button>
+        <div id="pollActions">
+          <button class="accent" data-i18n>Save</button>
+          <button type="button" id="pollDefaults" data-i18n>Defaults</button>
+          <button type="button" id="pollCancel" data-i18n>Cancel</button>
+        </div>
       </form>
     </dialog>
     <dialog id="keyDialog">

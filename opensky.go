@@ -284,6 +284,10 @@ func (s *openSky) collect(parent context.Context, c Config) ([]Plane, error) {
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+s.token)
+		if err := reserve(ctx, "OpenSky"); err != nil {
+			status.Next = now
+			return nil, err
+		}
 		res, err := skyHTTP.Do(req)
 		if err != nil {
 			return nil, err

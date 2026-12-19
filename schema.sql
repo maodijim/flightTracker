@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS tracker_config (id boolean PRIMARY KEY CHECK(id), set
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS airplanes_key text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS exchange_key text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS fr24_key text NOT NULL DEFAULT '';
+ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS source_rules jsonb NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS request_usage(provider text PRIMARY KEY,day date NOT NULL,today integer NOT NULL,month_count integer NOT NULL);
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS opensky_id text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS opensky_secret text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS polling jsonb NOT NULL DEFAULT '{"adsb":12,"airplanes":12,"opensky":24}';

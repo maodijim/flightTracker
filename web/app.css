@@ -175,7 +175,84 @@ article:has(#playback:not([hidden])) #legend {
 #pollForm button {
   padding: 8px 10px;
 }
-#pollDialog,
+#pollDialog {
+  width: 740px;
+  max-width: 96vw;
+  max-height: 92dvh;
+  overflow: auto;
+}
+#providerRules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#providerRules .providerStatus {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.providerStatus::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.providerStatus[data-state="online"]::before { background: #21bf78; }
+.providerStatus[data-state="warning"]::before { background: #ee9b21; }
+#providerRules fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid #354a5e;
+  border-radius: 10px;
+  padding: 10px;
+}
+#providerRules legend,
+#pollDialog a {
+  color: var(--a);
+  font-weight: 600;
+}
+#providerRules label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin: 5px 0;
+  font-size: 14px;
+}
+#providerRules label[hidden] {
+  display: none;
+}
+#providerRules input,
+#providerRules select {
+  min-width: 0;
+  width: auto;
+  max-width: 70%;
+  padding: 5px;
+  font-size: 16px;
+}
+#providerRules output {
+  display: block;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+#pollActions {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 10px 0;
+  display: flex;
+  gap: 8px;
+}
+#pollActions button {
+  min-height: 44px;
+}
 #keyDialog {
   width: 390px;
   max-width: 95vw;

@@ -1553,6 +1553,7 @@ async function refresh() {
 }
 let lastState;
 function renderStatus(data) {
+  if ($("pollDialog").open) updateUsage();
   $("clock").textContent = data.sources
     ? `${t("Updated")} ${time(data.updated)}`
     : t("Collecting…");
@@ -1572,7 +1573,9 @@ function renderStatus(data) {
         Flightradar24: data.polling.fr24,
         "adsb.fi": data.polling.fi,
       }[k];
-      return `${k} · ${t(status)}${seconds ? ` · ${seconds}s` : ""}`;
+      const rule = data.rules?.[k];
+      const interval = rule?.mode === "area" && rule.area ? rule.area : seconds;
+      return `${k} · ${t(status)}${interval && status !== "Disabled" ? ` · ${interval}s` : ""}`;
     })
     .join("\n");
   const sky = data.openSky;
@@ -1582,7 +1585,8 @@ function renderStatus(data) {
       : ` · ${t("{0} credits left", sky.remaining.toLocaleString(locale))}`;
   const summary = `OpenSky · ${t(sky.status)} · ${data.polling.opensky}s${balance}`;
   $("sources").textContent += "\n" + summary;
-  $("fiSettings").hidden = data.polling.fi !== 0;
+  $("fiSettings").hidden =
+    data.polling.fi !== 0 || data.rules?.["adsb.fi"]?.mode === "disabled";
   const next = new Date(sky.next);
   $("skyStatus").textContent =
     summary +
@@ -1937,17 +1941,163 @@ $("area").onsubmit = async (e) => {
   const saved = await save({ Areas: areas, Revision: editingRevision });
   if (saved) focusArea(saved.Areas[i]);
 };
-function fillPolling(values) {
-  for (const [name, value] of Object.entries(values))
-    $("pollForm").elements.namedItem(name).value = value;
+const pollProviders = {
+  adsb: "adsb.lol",
+  fi: "adsb.fi",
+  airplanes: "Airplanes.live",
+  opensky: "OpenSky",
+  exchange: "ADS-B Exchange",
+  fr24: "Flightradar24",
+};
+const providerSites = {
+  adsb: "https://adsb.lol/",
+  fi: "https://adsb.fi/",
+  airplanes: "https://airplanes.live/",
+  opensky: "https://opensky-network.org/",
+  exchange: "https://www.adsbexchange.com/",
+  fr24: "https://www.flightradar24.com/",
+};
+function fillPolling(values, rules = {}) {
+  const root = $("providerRules");
+  root.replaceChildren();
+  for (const [id, name] of Object.entries(pollProviders)) {
+    const p = rules[name] || {
+      mode: id === "fr24" ? "tracking" : "all",
+      delay: 120,
+      area: 0,
+      daily: 0,
+      monthly: 0,
+    };
+    const group = document.createElement("fieldset");
+    group.dataset.id = id;
+    const legend = document.createElement("legend");
+    const link = document.createElement("a");
+    link.href = providerSites[id];
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = name;
+    const badge = document.createElement("span");
+    badge.className = "providerStatus";
+    legend.append(link, badge);
+    group.append(legend);
+    function field(label, key, value, min, max) {
+      const row = document.createElement("label"),
+        el = document.createElement(key === "mode" ? "select" : "input");
+      row.append(t(label), el);
+      group.append(row);
+      el.name = key === id ? id : `${id}-${key}`;
+      if (key === "mode") {
+        for (const [mode, title] of Object.entries({
+          all: "Callsigns and areas",
+          tracking: "Tracked callsigns only",
+          area: "Areas only",
+          fallback: "Fallback only",
+          disabled: "Disabled",
+        }))
+          el.add(new Option(t(title), mode));
+      } else
+        Object.assign(el, {
+          type: "number",
+          required: true,
+          min,
+          max,
+          step: 1,
+        });
+      el.value = value;
+    }
+    field("Mode", "mode", p.mode);
+    field(
+      "Base interval (s)",
+      id,
+      values[id],
+      id === "opensky" ? 24 : ["fi", "fr24"].includes(id) ? 0 : 10,
+      3600,
+    );
+    field("Area interval (s)", "area", p.area, 0, 3600);
+    field("Signal gap (s)", "delay", p.delay, 60, 86400);
+    field("Daily limit", "daily", p.daily, 0, 100000000);
+    field("Monthly limit", "monthly", p.monthly, 0, 100000000);
+    group.append(document.createElement("output"));
+    root.append(group);
+  }
+  updateUsage();
 }
+function updateUsage() {
+  for (const group of $("providerRules").children) {
+    const id = group.dataset.id,
+      name = pollProviders[id],
+      field = (k) => group.elements.namedItem(`${id}-${k}`);
+    const badge = group.querySelector(".providerStatus");
+    const status = (id === "opensky" ? lastState.openSky.status : lastState.sources?.[name]) || "Standby";
+    badge.textContent = t(status);
+    badge.dataset.state = status === "Online" ? "online" :
+      ["Disabled", "No API key", "Standby"].includes(status) ? "idle" : "warning";
+    const mode = field("mode").value,
+      base = group.elements.namedItem(id),
+      area = field("area");
+    const tracking = ["tracking", "all", "fallback"].includes(mode),
+      areas = ["area", "all"].includes(mode);
+    area.parentElement.hidden = !areas;
+    field("delay").parentElement.hidden = mode !== "fallback";
+    const min = id === "opensky" ? 24 : 10;
+    for (const el of [base, area])
+      el.setCustomValidity(
+        +el.value > 0 && +el.value < min
+          ? t("Minimum nonzero interval: {0}s", min)
+          : "",
+      );
+    const u = lastState.usage?.[name] || { today: 0, month: 0 };
+    const n = lastState.config.Flights.length,
+      a = lastState.areaCount;
+    const batch = ["exchange", "fr24", "opensky"].includes(id);
+    const sec = +base.value,
+      areaSec = +area.value || sec;
+    const flights =
+      tracking && n && sec ? Math.ceil(86400 / sec) * (batch ? 1 : n) : 0;
+    const boxes =
+      areas && sec
+        ? Math.ceil(86400 / areaSec) * (id === "opensky" ? 1 : a)
+        : 0;
+    const enabled = {
+      adsb: true,
+      fi: true,
+      opensky: lastState.skySaved || lastState.skyEnv,
+      exchange: lastState.exchangeSaved || lastState.exchangeEnv,
+      fr24: lastState.fr24Saved || lastState.fr24Env,
+      airplanes: lastState.keySaved || lastState.keyEnv,
+    }[id];
+    const estimate = !enabled
+      ? 0
+      : id === "opensky" && sec === areaSec
+        ? Math.max(flights, boxes)
+        : flights + boxes;
+    const fmt = (x) => x.toLocaleString(locale);
+    const lines = [
+      t("Today: {0} · Month: {1}", fmt(u.today), fmt(u.month)),
+      t("Scheduled estimate: {0}/day", fmt(estimate)),
+    ];
+    if (!enabled) lines.push(t("No API key configured"));
+    const remaining = [
+      +field("daily").value ? +field("daily").value - u.today : Infinity,
+      +field("monthly").value ? +field("monthly").value - u.month : Infinity,
+    ];
+    if (Math.min(...remaining) < Infinity)
+      lines.push(
+        t("Remaining now: {0}", fmt(Math.max(0, Math.min(...remaining)))),
+      );
+    if (id === "opensky" && lastState.openSky.remaining != null)
+      lines.push(t("{0} credits left", fmt(lastState.openSky.remaining)));
+    group.querySelector("output").textContent = lines.join("\n");
+  }
+}
+$("providerRules").oninput = updateUsage;
 $("fiSettings").onclick = () => {
   $("pollSettings").click();
   $("pollForm").elements.namedItem("fi").select();
 };
 $("pollSettings").onclick = () => {
   if (!lastState) return toast(t("Connection error"));
-  fillPolling(lastState.polling);
+  fillPolling(lastState.polling, lastState.rules);
   $("pollDialog").showModal();
 };
 $("pollDefaults").onclick = () =>
@@ -1963,11 +2113,17 @@ $("pollDefaults").onclick = () =>
 $("pollCancel").onclick = () => $("pollDialog").close();
 $("pollForm").onsubmit = async (e) => {
   e.preventDefault();
-  const values = Object.fromEntries(
-    Array.from(new FormData(e.currentTarget), ([key, value]) => [
-      key,
-      Number(value),
-    ]),
+  const form = new FormData(e.currentTarget),
+    values = { rules: {} };
+  for (const [id, name] of Object.entries(pollProviders)) {
+    values[id] = Number(form.get(id));
+    const rule = { mode: form.get(`${id}-mode`) };
+    for (const k of ["area", "delay", "daily", "monthly"])
+      rule[k] = Number(form.get(`${id}-${k}`));
+    values.rules[name] = rule;
+  }
+  values.fr24Areas = Number(
+    ["area", "all"].includes(values.rules.Flightradar24.mode),
   );
   const submit = $("pollForm").querySelector(".accent");
   submit.disabled = true;

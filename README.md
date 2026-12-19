@@ -92,6 +92,12 @@ The app listens on `127.0.0.1:8080` by default. Set `ADDR` to change the listeni
 
 **Do not expose FlightTracker directly to the public internet.** It runs as a single instance with shared settings and no user authentication. Configure HTTPS and access controls for remote access.
 
+### Request budgets
+
+**Polling** supports callsigns and areas, tracking only, areas only, fallback only, or disabled per provider. The base interval schedules tracking; an area interval of 0 follows it. Fallback checks only callsigns without a recent measured position, after 120 seconds by default. The timer starts again on restart or when adding a callsign. OpenSky requires a recently identified aircraft and rotates one query per cycle. Area queries use fewer circles when possible; adsb.lol, adsb.fi and Airplanes.live also combine nearby overlapping circles and filter results locally.
+
+Daily and monthly limits (0 = unlimited) count position request attempts, including new callsigns, temporary focus areas and retries. PostgreSQL keeps counters across restarts. Limits reset at UTC day/month boundaries. Estimates assume continuous polling; actual requests depend on coverage, batching, focus, retries, credits and cooldowns. A request can cost multiple provider credits. OAuth token requests and use outside this installation are excluded.
+
 ## Usage
 
 Adding a callsign triggers one immediate lookup for that callsign. Subsequent updates follow each provider’s configured schedule. If the initial lookup fails, the callsign stays on the watchlist.
