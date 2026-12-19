@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v[0-9]*.[0-9]*.[0-9]*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to rebuild using the current workflow
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -18,11 +23,18 @@ jobs:
         env:
           POSTGRES_PASSWORD: test
         ports: ['5432:5432']
-        options: --health-cmd 'pg_isready -h 127.0.0.1 -U postgres' --health-interval 5s --health-timeout 5s --health-retries 20
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
+      - if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
+      - id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
@@ -31,6 +43,9 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
       - run: docker compose config --quiet
+
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
 
   publish:
     needs: test
@@ -42,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.test.outputs.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -54,9 +70,11 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=ref,event=branch
-            type=sha
-            type=semver,pattern={{version}}
+            type=ref,event=branch,enable=${{ !inputs.release_tag }}
+            type=sha,enable=${{ !inputs.release_tag }}
+            type=semver,pattern={{version}},value=${{ inputs.release_tag || github.ref_name }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.test.outputs.sha }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
