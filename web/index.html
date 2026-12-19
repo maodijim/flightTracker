@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SkyTrace · 航班雷达</title>
+    <link rel="stylesheet" href="/leaflet.css" />
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/leaflet.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg
+          width="32"
+          height="32"
+          viewBox="0 0 32 32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <circle cx="16" cy="16" r="14" />
+          <circle cx="16" cy="16" r="8" />
+          <path d="M16 16L26 6" />
+          <circle cx="16" cy="16" r="2" /></svg
+        >SkyTrace</strong
+      ><span>航班雷达</span><small id="clock">连接中…</small
+      ><button id="notify">开启起降通知</button>
+    </header>
+    <main>
+      <aside>
+        <section>
+          <form id="track">
+            <input
+              id="flight"
+              placeholder="输入 ICAO 呼号，如 CPA100"
+              aria-label="呼号"
+              maxlength="8"
+              pattern="[a-zA-Z0-9]{1,8}"
+              required
+            /><button class="accent">追踪</button>
+          </form>
+          <div id="watch" hidden>
+            <span></span><button id="stop">停止</button>
+          </div>
+          <button id="settings"></button>
+        </section>
+        <nav>
+          <button id="air" class="active">飞机</button
+          ><button id="log">起降记录</button>
+        </nav>
+        <div id="list"></div>
+        <footer>
+          <span id="sources"></span><button id="keySettings">API 密钥</button>
+        </footer>
+      </aside>
+      <article>
+        <div id="map"></div>
+        <button id="home">◎ 返回监测区</button>
+        <div id="legend"><i></i> 空中 <i></i> 地面 <i></i> 选中</div>
+        <div id="card" hidden>
+          <button id="close">×</button>
+          <div id="detail"></div>
+          <button id="follow">持续追踪此呼号</button>
+        </div>
+      </article>
+    </main>
+    <dialog id="keyDialog">
+      <form id="keyForm">
+        <h3>Airplanes.live API Key</h3>
+        <p id="keyStatus"></p>
+        <input
+          type="password"
+          id="apiKey"
+          placeholder="粘贴新密钥"
+          aria-label="Airplanes.live API Key"
+          autocomplete="off"
+          required
+          maxlength="1000"
+        />
+        <p>
+          密钥将以明文保存在服务端数据库，所有用户共用。<br />下一轮采集时生效。
+        </p>
+        <button class="accent">保存</button>
+        <button type="button" id="removeKey">清除已保存密钥</button>
+        <button type="button" id="cancelKey">取消</button>
+      </form>
+    </dialog>
+    <dialog id="dialog">
+      <h3>监测区域</h3>
+      <form id="area">
+        <label
+          >纬度<input
+            type="number"
+            min="-85"
+            max="85"
+            step="any"
+            required
+            id="lat"
+        /></label>
+        <label
+          >经度<input
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            required
+            id="lon"
+        /></label>
+        <label
+          >半径（海里）<input
+            type="number"
+            min="1"
+            max="250"
+            required
+            id="radius"
+        /></label>
+        <button type="button" id="locate">我的位置</button
+        ><button type="button" id="center">地图中心</button>
+        <p>设置对整个服务生效，下一轮采集时更新。</p>
+        <button class="accent">应用范围</button>
+        <button type="button" id="cancel">取消</button>
+      </form>
+    </dialog>
+    <div id="message" hidden></div>
+  </body>
+</html>

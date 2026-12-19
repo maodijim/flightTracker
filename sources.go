@@ -1,0 +1,126 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Lat, Lon float64
+	Radius   int
+	Flight   string
+}
+type Plane struct {
+	Hex, Flight, Reg, Model, Source string
+	Lat, Lon                        float64
+	Alt, Speed, Track               *float64
+	Ground                          *bool
+	At                              time.Time
+}
+type response struct {
+	Now float64
+	AC  []struct {
+		Hex, Flight, R, T   string
+		Lat, Lon, GS, Track *float64
+		Alt                 any     `json:"alt_baro"`
+		Age                 float64 `json:"seen_pos"`
+	}
+}
+
+var validKey = regexp.MustCompile(`^[!-~]{1,1000}$`)
+var hexPattern = regexp.MustCompile(`^~?[a-f0-9]{6}$`)
+var flightPattern = regexp.MustCompile(`^[A-Z0-9]{1,8}$`)
+var client = &http.Client{Timeout: 5 * time.Second}
+
+func decode(r io.Reader, name string, now time.Time) ([]Plane, error) {
+	var data response
+	if err := json.NewDecoder(r).Decode(&data); err != nil {
+		return nil, err
+	}
+	if data.AC == nil {
+		return nil, fmt.Errorf("missing ac")
+	}
+	stamp := now
+	if data.Now > 0 {
+		if data.Now > 1e11 {
+			data.Now /= 1000
+		}
+		stamp = time.UnixMilli(int64(data.Now * 1000))
+	}
+	var out []Plane
+	for _, a := range data.AC {
+		at := stamp.Add(-time.Duration(a.Age * 1e9)).UTC()
+		if a.Lat == nil || a.Lon == nil || *a.Lat < -90 || *a.Lat > 90 || *a.Lon < -180 || *a.Lon > 180 || now.Sub(at) > 60*time.Second || at.Sub(now) > 30*time.Second {
+			continue
+		}
+		p := Plane{Hex: strings.ToLower(a.Hex), Flight: strings.ToUpper(strings.TrimSpace(a.Flight)), Reg: a.R, Model: a.T, Source: name, Lat: *a.Lat, Lon: *a.Lon, Speed: a.GS, Track: a.Track, At: at}
+		if !hexPattern.MatchString(p.Hex) {
+			continue
+		}
+		if !flightPattern.MatchString(p.Flight) {
+			p.Flight = ""
+		}
+		switch v := a.Alt.(type) {
+		case float64:
+			p.Alt = &v
+			p.Ground = new(bool)
+		case string:
+			if v == "ground" {
+				p.Ground = new(bool)
+				*p.Ground = true
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+type provider struct{ name, base, key string }
+
+func (s provider) fetch(path string) ([]Plane, error) {
+	req, err := http.NewRequest("GET", s.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if s.key != "" {
+		req.Header.Set("X-API-Key", s.key)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	return decode(io.LimitReader(res.Body, 10<<20), s.name, time.Now())
+}
+
+func merge(all map[string]Plane, p Plane) {
+	old, ok := all[p.Hex]
+	if !ok {
+		all[p.Hex] = p
+		return
+	}
+	if p.At.Before(old.At) {
+		p, old = old, p
+	}
+	if p.Reg == "" {
+		p.Reg = old.Reg
+	}
+	if p.Model == "" {
+		p.Model = old.Model
+	}
+	if p.Flight == "" {
+		p.Flight = old.Flight
+	}
+	if p.Source != old.Source {
+		p.Source = "adsb.lol + Airplanes.live"
+	}
+	all[p.Hex] = p
+}
