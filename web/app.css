@@ -800,6 +800,24 @@ label input {
     margin-top: 6px;
     padding: 6px;
   }
+  aside {
+    overflow-y: auto;
+    min-width: 0;
+  }
+  aside > section,
+  aside > nav,
+  aside > footer {
+    flex-shrink: 0;
+  }
+  aside > nav {
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 1;
+  }
+  #list {
+    min-height: max(160px, 28dvh);
+  }
   main:has(#card:not([hidden])) aside {
     display: none;
   }
