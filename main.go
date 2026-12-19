@@ -4,13 +4,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 )
@@ -22,12 +22,22 @@ var assets embed.FS
 var schema string
 
 type server struct {
-	db       *pgxpool.Pool
-	mu       sync.RWMutex
-	config   Config
-	savedKey string
-	status   map[string]string
-	updated  time.Time
+	focused   map[string]focusLease
+	adsbKey   string
+	adsbAuto  bool
+	polling   intervals
+	busy      sourceMask
+	lastStart [3]time.Time
+	sky       *openSky
+	skySaved  bool
+	pacers    [2]requestPacer
+	writeMu   sync.Mutex
+	db        *pgxpool.Pool
+	mu        sync.RWMutex
+	config    Config
+	savedKey  string
+	status    map[string]string
+	updated   time.Time
 }
 
 func main() {
@@ -52,56 +62,119 @@ func main() {
 	if _, err = db.Exec(ctx, schema); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{db: db, config: Config{Lat: 22.308, Lon: 113.918, Radius: 35}}
-	err = db.QueryRow(ctx, `INSERT INTO tracker_config(id,settings) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET id=true RETURNING settings,airplanes_key`, s.config).Scan(&s.config, &s.savedKey)
+	s := &server{db: db, config: Config{Areas: []Area{{Lat: 22.308, Lon: 113.918, Radius: 35}}, Flights: []string{}}}
+	var raw json.RawMessage
+	var creds skyCredentials
+	err = db.QueryRow(ctx, `INSERT INTO tracker_config(id,settings) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET id=true RETURNING settings,airplanes_key,opensky_id,opensky_secret,polling,adsb_key,adsb_auto`, s.config).Scan(&raw, &s.savedKey, &creds.ID, &creds.Secret, &s.polling, &s.adsbKey, &s.adsbAuto)
+	if s.adsbAuto {
+		s.polling.ADSB = s.adsbDefault()
+	}
+	s.skySaved = creds.valid()
+	s.sky = newOpenSky(creds)
+	if err == nil {
+		s.config, err = readConfig(raw)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
+	var cached string
+	if err := db.QueryRow(ctx, `SELECT coalesce((SELECT data FROM airport_cache WHERE id),'')`).Scan(&cached); err != nil {
+		log.Print(err)
+	} else if cached != "" {
+		if index, err := loadStations(cached); err == nil {
+			currentAirports.Store(&index)
+		} else {
+			log.Print(err)
+		}
+	}
+	go s.airportUpdates()
 	go s.collect()
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(assets, "web")
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.state)
+	mux.HandleFunc("POST /api/focus", s.focus)
 	mux.HandleFunc("GET /api/history/{hex}", s.history)
+	mux.HandleFunc("GET /api/airport-near", airportNear)
+	mux.HandleFunc("GET /api/route/{flight}", routeHandler("https://api.adsbdb.com/v0/callsign/"))
+	mux.HandleFunc("POST /api/times/{flight}", timesHandler("https://aeroapi.flightaware.com/aeroapi/flights/", os.Getenv("AEROAPI_KEY")))
 	mux.HandleFunc("PUT /api/config", s.configure)
+	mux.HandleFunc("PUT /api/polling", s.setPolling)
 	mux.HandleFunc("PUT /api/airplanes-key", s.changeKey)
 	mux.HandleFunc("DELETE /api/airplanes-key", s.changeKey)
+	mux.HandleFunc("PUT /api/adsb-key", s.changeKey)
+	mux.HandleFunc("DELETE /api/adsb-key", s.changeKey)
+	mux.HandleFunc("PUT /api/opensky", s.changeSky)
+	mux.HandleFunc("DELETE /api/opensky", s.changeSky)
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	log.Print("Flight tracker: http://", addr)
+	log.Print("FlightTracker: http://", addr)
 	h := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(mux), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(h.ListenAndServe())
 }
 
 func (s *server) collect() {
-	tick := time.NewTicker(12 * time.Second)
+	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	cleanup := time.NewTicker(time.Hour)
 	defer cleanup.Stop()
+	s.sample(time.Now().Truncate(time.Second))
 	for {
-		s.sample()
 		select {
-		case <-tick.C:
+		case now := <-tick.C:
+			s.sample(now.Truncate(time.Second))
 		case <-cleanup.C:
 			if _, err := s.db.Exec(context.Background(), `DELETE FROM positions WHERE observed<now()-interval '7 days'; DELETE FROM events WHERE observed<now()-interval '7 days'`); err != nil {
 				log.Print(err)
 			}
-			<-tick.C
 		}
 	}
 }
 
-func (s *server) sample() {
-	s.mu.RLock()
-	c, key := s.config, s.savedKey
-	s.mu.RUnlock()
+func (s *server) sample(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.savedKey
 	if key == "" {
 		key = os.Getenv("AIRPLANES_API_KEY")
 	}
-	sources := []provider{{"adsb.lol", "https://api.adsb.lol/v2/", ""}}
-	status := map[string]string{"Airplanes.live": "未配置密钥"}
+	ready := s.dueSources(now, key != "")
+	if ready == 0 {
+		return
+	}
+	c, sky := s.config.resolved(), s.sky
+	targets := s.focusTargets(now)
+	go func() {
+		c = s.includeFocus(c, targets)
+		status := s.collectOnce(context.Background(), c, key, sky, ready)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.busy &^= ready
+		merged := map[string]string{"Airplanes.live": "No API key"}
+		for k, v := range s.status {
+			if k != "PostgreSQL" {
+				merged[k] = v
+			}
+		}
+		for k, v := range status {
+			merged[k] = v
+		}
+		s.status = merged
+		s.updated = time.Now()
+	}()
+}
+
+func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *openSky, ready sourceMask) map[string]string {
+	if key == "" {
+		key = os.Getenv("AIRPLANES_API_KEY")
+	}
+	s.mu.RLock()
+	adsbKey := s.effectiveADSBKey()
+	s.mu.RUnlock()
+	sources := []provider{{"adsb.lol", "https://api.adsb.lol/v2/", adsbKey}}
+	status := map[string]string{}
 	if key != "" {
 		sources = append(sources, provider{"Airplanes.live", "https://api.airplanes.live/v2/", key})
 	}
@@ -110,52 +183,72 @@ func (s *server) sample() {
 		planes []Plane
 		err    error
 	}
-	ch := make(chan result, len(sources))
-	for _, source := range sources {
+	ch := make(chan result, len(sources)+1)
+	count := 0
+	// Callsign-only initial lookups use the providers that support them.
+	if ready&skySource != 0 && sky != nil {
+		count++
 		go func() {
-			start := time.Now()
-			planes, err := source.fetch(fmt.Sprintf("point/%.5f/%.5f/%d", c.Lat, c.Lon, c.Radius))
-			if c.Flight != "" {
-				time.Sleep(time.Until(start.Add(1100 * time.Millisecond)))
-				more, e := source.fetch("callsign/" + c.Flight)
-				if e != nil {
-					err = e
-				}
-				for _, p := range more {
-					if p.Flight == c.Flight {
-						planes = append(planes, p)
-					}
-				}
-			}
+			rows, err := sky.collect(ctx, c)
+			ch <- result{"OpenSky", rows, err}
+		}()
+	}
+	for i, source := range sources {
+		if ready&(1<<i) == 0 {
+			continue
+		}
+		count++
+		go func() {
+			planes, err := source.collect(ctx, c, &s.pacers[i])
 			ch <- result{source.name, planes, err}
 		}()
 	}
 	all := map[string]Plane{}
-	for range sources {
+	for range count {
 		r := <-ch
-		status[r.name] = "在线"
+		if r.name != "OpenSky" {
+			status[r.name] = "Online"
+		}
 		if r.err != nil {
 			log.Println(r.name, r.err)
-			status[r.name] = "请求异常"
+			if r.name != "OpenSky" {
+				status[r.name] = "Request failed"
+				if len(r.planes) > 0 {
+					status[r.name] = "Partial data"
+				}
+				if _, ok := r.err.(*rateLimit); ok {
+					if len(r.planes) > 0 {
+						status[r.name] = "Partial data · Rate limited"
+					} else {
+						status[r.name] = "Rate limited"
+					}
+				}
+			}
 		}
 		for _, p := range r.planes {
 			merge(all, p)
 		}
 	}
 	batch := make([]Plane, 0, len(all))
+	if sky != nil {
+		sky.remember(c.Flights, all)
+	}
 	for _, p := range all {
 		batch = append(batch, p)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if len(batch) == 0 {
+		return status
+	}
+	// Serialize the previous-ground-state check with the insert across both paths.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := s.db.Exec(ctx, saveBatch, batch); err != nil {
 		log.Print(err)
-		status["PostgreSQL"] = "写入失败"
+		status["PostgreSQL"] = "Write failed"
 	}
-	s.mu.Lock()
-	s.status = status
-	s.updated = time.Now()
-	s.mu.Unlock()
+	return status
 }
 
 // The previous row is read from the statement snapshot, before the insert.
@@ -186,22 +279,36 @@ func reply(w http.ResponseWriter, v any) {
 
 func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 	var c Config
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&c) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c) != nil {
 		http.Error(w, "无效参数", 400)
 		return
 	}
-	c.Flight = strings.ToUpper(strings.TrimSpace(c.Flight))
-	if c.Lat < -85 || c.Lat > 85 || c.Lon < -180 || c.Lon > 180 || c.Radius < 1 || c.Radius > 250 || (c.Flight != "" && !flightPattern.MatchString(c.Flight)) {
-		http.Error(w, "请检查坐标、范围和呼号", 400)
+	if err := c.validate(); err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if c.Revision != s.config.Revision {
+		s.mu.Unlock()
+		http.Error(w, "配置已更改，请刷新后重试", 409)
+		return
+	}
+	c.Revision++
 	if _, err := s.db.Exec(r.Context(), "UPDATE tracker_config SET settings=$1", c); err != nil {
+		s.mu.Unlock()
 		fail(w, err)
 		return
 	}
+	added, key, sky := newFlights(s.config, c), s.savedKey, s.sky
 	s.config = c
+	s.mu.Unlock()
+	// The UI refreshes state as soon as this response arrives. A failed first
+	// lookup leaves the saved watchlist intact for the regular 12-second batch.
+	if len(added) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource)
+	}
 	reply(w, c)
 }
 
@@ -215,30 +322,82 @@ func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.Exec(r.Context(), `UPDATE tracker_config SET airplanes_key=$1 WHERE id`, input.Key); err != nil {
+	adsb := r.URL.Path == "/api/adsb-key"
+	query := `UPDATE tracker_config SET airplanes_key=$1 WHERE id`
+	if adsb {
+		query = `UPDATE tracker_config SET adsb_key=$1 WHERE id`
+	}
+	if _, err := s.db.Exec(r.Context(), query, input.Key); err != nil {
 		http.Error(w, "密钥更新失败", 500)
 		return
 	}
-	s.savedKey = input.Key
+	if adsb {
+		old := s.effectiveADSBKey()
+		s.adsbKey = input.Key
+		if s.adsbAuto {
+			s.polling.ADSB = s.adsbDefault()
+		}
+		if old != s.effectiveADSBKey() {
+			s.lastStart[0] = time.Time{}
+			p := &s.pacers[0]
+			p.mu.Lock()
+			p.until = time.Time{}
+			p.backoff = 0
+			p.mu.Unlock()
+		}
+	} else {
+		s.savedKey = input.Key
+		s.lastStart[1] = time.Time{}
+	}
 	reply(w, map[string]bool{"saved": input.Key != ""})
 }
 
 func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	saved := s.savedKey != ""
-	c, status, at := s.config, s.status, s.updated
+	sky, skySaved := s.sky, s.skySaved
+	poll := s.polling
+	adsbSaved, adsbDefault, adsbAuto := s.adsbKey != "", s.adsbDefault(), s.adsbAuto
+	skyState := sky.snapshot()
+	if sky != nil {
+		if next := s.lastStart[2].Add(time.Duration(poll.OpenSky) * time.Second); next.After(skyState.Next) {
+			skyState.Next = next
+		}
+	}
+	c, status, at := s.config.resolved(), s.status, s.updated
+	focus := s.focused[r.URL.Query().Get("tab")]
+	if !time.Now().Before(focus.Until) || !slices.Contains(c.Flights, focus.Flight) {
+		focus = focusLease{}
+	}
 	s.mu.RUnlock()
+	if status != nil && !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
+		status = maps.Clone(status)
+		status["Airplanes.live"] = "No API key"
+	}
 	var planes, events json.RawMessage
 	err := s.db.QueryRow(r.Context(), `WITH latest AS (
  SELECT DISTINCT ON(hex) * FROM positions WHERE observed>now()-interval '60 seconds' ORDER BY hex,observed DESC
  ) SELECT coalesce(jsonb_agg(aircraft ORDER BY aircraft->>'Flight'),'[]'),
  (SELECT coalesce(jsonb_agg(payload || jsonb_build_object('ID',id) ORDER BY id DESC),'[]') FROM (SELECT * FROM events ORDER BY id DESC LIMIT 50) e)
- FROM latest WHERE ST_DWithin(point,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,$3) OR ($4::text<>'' AND aircraft->>'Flight'=$4)`, c.Lon, c.Lat, c.Radius*1852, c.Flight).Scan(&planes, &events)
+ FROM latest WHERE aircraft->>'Flight'=ANY($2::text[]) OR ST_DWithin(point,(SELECT point FROM latest WHERE hex=$3 AND aircraft->>'Flight'=$4),$5) OR EXISTS (
+ SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS a("Lat" float8,"Lon" float8,"Radius" int)
+ WHERE ST_DWithin(point,ST_SetSRID(ST_MakePoint(a."Lon",a."Lat"),4326)::geography,a."Radius"*1852))`, c.Areas, c.Flights, focus.Hex, focus.Flight, focusRadius*1852).Scan(&planes, &events)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	reply(w, map[string]any{"keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
+	airports := make([]*station, len(c.Areas))
+	index := stations()
+	for i, a := range c.Areas {
+		airports[i] = index[a.Airport]
+	}
+	retryAt := map[string]time.Time{}
+	for i, name := range []string{"adsb.lol", "Airplanes.live"} {
+		if until := s.pacers[i].cooldown(); until.After(time.Now()) && status[name] != "No API key" {
+			retryAt[name] = until
+		}
+	}
+	reply(w, map[string]any{"adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
 }
 
 func (s *server) history(w http.ResponseWriter, r *http.Request) {

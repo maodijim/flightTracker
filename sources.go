@@ -1,20 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
-type Config struct {
-	Lat, Lon float64
-	Radius   int
-	Flight   string
-}
 type Plane struct {
 	Hex, Flight, Reg, Model, Source string
 	Lat, Lon                        float64
@@ -82,8 +79,26 @@ func decode(r io.Reader, name string, now time.Time) ([]Plane, error) {
 
 type provider struct{ name, base, key string }
 
+type rateLimit struct{ until time.Time }
+
+func (e *rateLimit) Error() string { return "HTTP 429 until " + e.until.Format(time.RFC3339) }
+
+func retryTime(value string, now time.Time) time.Time {
+	if seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32); err == nil && seconds > 0 {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	if date, err := http.ParseTime(value); err == nil && date.After(now) {
+		return date
+	}
+	return time.Time{}
+}
+
 func (s provider) fetch(path string) ([]Plane, error) {
-	req, err := http.NewRequest("GET", s.base+path, nil)
+	return s.fetchContext(context.Background(), path)
+}
+
+func (s provider) fetchContext(ctx context.Context, path string) ([]Plane, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", s.base+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +110,9 @@ func (s provider) fetch(path string) ([]Plane, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, &rateLimit{retryTime(res.Header.Get("Retry-After"), time.Now())}
+	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
@@ -120,7 +138,13 @@ func merge(all map[string]Plane, p Plane) {
 		p.Flight = old.Flight
 	}
 	if p.Source != old.Source {
-		p.Source = "adsb.lol + Airplanes.live"
+		var names []string
+		for _, name := range []string{"adsb.lol", "Airplanes.live", "OpenSky"} {
+			if strings.Contains(p.Source, name) || strings.Contains(old.Source, name) {
+				names = append(names, name)
+			}
+		}
+		p.Source = strings.Join(names, " + ")
 	}
 	all[p.Hex] = p
 }

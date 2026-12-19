@@ -3,14 +3,47 @@
   white-space: pre-line;
   line-height: 1.7;
 }
+#adsbKey,
 #apiKey {
   width: 100%;
 }
+.sourceActions {
+  display: grid;
+  gap: 4px;
+}
+.sourceActions button {
+  padding: 5px 9px;
+  font-size: 13px;
+}
+#pollForm input {
+  flex: 0 1 98px;
+}
+#pollForm button {
+  padding: 8px 10px;
+}
+#pollDialog,
 #keyDialog {
   width: 390px;
   max-width: 95vw;
 }
-#keyForm button {
+#route a {display:block; color:var(--a); margin-top:6px;}
+#skyForm a {
+  color: var(--a);
+}
+#skyStatus {
+  color: var(--a);
+  white-space: pre-line;
+}
+#keyDialog nav {
+  padding: 0;
+}
+#keyDialog nav button {
+  padding-inline: 4px;
+  font-size: 13px;
+}
+#adsbForm button,
+#keyForm button,
+#skyForm button {
   margin-top: 5px;
 }
 :root {
@@ -72,6 +105,21 @@ section,
 footer {
   padding: 16px;
 }
+#dialog {
+  width: 380px;
+  max-width: 96vw;
+  line-height: 1.5;
+}
+#locationStatus {
+  color: var(--a);
+}
+#approximate {
+  font-size: 13px;
+}
+#area button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 input,
 button,
 dialog {
@@ -107,19 +155,51 @@ input {
   background: #a2ffef;
   color: black;
 }
-#settings {
-  margin-top: 12px;
-  width: 100%;
-  font-size: 13px;
-  color: #bed0dc;
+#monitors {
+  max-height: 29dvh;
+  overflow: auto;
+  margin-top: 8px;
 }
-#watch {
-  margin-top: 12px;
+.monitorHeading,
+.monitorRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block: 4px;
+}
+.monitorHeading {
+  justify-content: space-between;
+}
+#monitors button {
+  padding: 6px 8px;
+  font-size: 12px;
+  margin: 0;
+  width: auto;
+}
+#monitors button:first-child {
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+}
+#watch button:first-child,
+#settings {
   color: var(--a);
 }
-#watch button {
-  margin-left: 10px;
-  padding: 4px 8px;
+#monitors button:first-child:hover,
+#monitors button.active {
+  border-color: var(--a);
+}
+#monitors button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.row.tracked b {
+  color: var(--a);
+}
+@media (max-width: 760px) {
+  #monitors {
+    max-height: min(15dvh, 120px);
+  }
 }
 nav {
   padding: 0 16px;
@@ -208,6 +288,34 @@ article {
   border: 1px solid #354a5e;
   border-radius: 10px;
 }
+#map.dark-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) saturate(0.55) brightness(0.85);
+}
+#language,
+#basemap {
+  height: 42px;
+  padding: 0 8px;
+  color: #e8f3fa;
+  background: var(--bg);
+  border: 1px solid #354a5e;
+  border-radius: 10px;
+}
+#basemap {
+  position: absolute;
+  top: 16px;
+  right: 157px;
+  z-index: 500;
+}
+#list .row span:last-child small {
+  white-space: normal;
+}
+#settings {
+  white-space: normal;
+}
+#message {
+  width: max-content;
+  max-width: 90vw;
+}
 #home {
   top: 16px;
   right: 16px;
@@ -226,11 +334,17 @@ i {
   background: #5ce9ff;
   margin-left: 10px;
 }
-i:nth-child(2) {
+i:nth-of-type(2) {
   background: #abb5c4;
 }
-i:nth-child(3) {
+i:nth-of-type(3) {
   background: #ffc45e;
+}
+#legend i:nth-of-type(4) {
+  background: #62eb96;
+}
+#legend {
+  max-width: calc(100% - 25px);
 }
 #card {
   top: 68px;
@@ -238,18 +352,75 @@ i:nth-child(3) {
   padding: 16px;
   line-height: 1.85;
   min-width: 230px;
+  max-width: min(292px, 94%);
+  max-height: calc(100% - 80px);
+  overflow: auto;
 }
 #close {
-  float: right;
-  padding: 0 8px;
-  font-size: 18px;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
+}
+#close:not(:hover):not(:focus-visible) {
+  background: transparent;
+  color: var(--muted);
 }
 #detail {
   white-space: pre-line;
 }
-#detail:first-line {
+#callsign {
   color: #ffc45e;
   font: bold 18px monospace;
+}
+#route {
+  margin: 10px 0;
+  padding: 9px 0;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#route b {
+  color: var(--a);
+  font: bold 17px monospace;
+}
+#route button {
+  display: block;
+  width: 100%;
+  margin: 5px 0;
+  padding: 6px 8px;
+  text-align: left;
+  white-space: normal;
+}
+#route button b {
+  margin-right: 8px;
+}
+#route button span {
+  display: block;
+}
+#flightTimes {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+#timing {
+  margin: 8px 0;
+  line-height: 1.5;
+}
+#lookupTimes {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  white-space: normal;
+}
+#lookupTimes[hidden] {
+  display: none;
 }
 #follow {
   margin-top: 10px;
@@ -291,6 +462,11 @@ label input {
   header span {
     display: none;
   }
+  #language {
+    font-size: 12px;
+    height: 34px;
+    padding: 0 4px;
+  }
   #clock {
     font-size: 11px;
   }
@@ -315,11 +491,14 @@ label input {
     padding: 6px;
   }
   #card {
-    max-height: 80%;
+    max-height: 40%;
     overflow: auto;
-    top: 10%;
+    top: 56%;
     right: 6px;
     font-size: 12px;
+  }
+  article:has(#card:not([hidden])) #legend {
+    display: none;
   }
   #legend {
     bottom: 18px;
@@ -327,5 +506,37 @@ label input {
   }
   #watch {
     margin-top: 4px;
+  }
+}
+@media (max-width: 530px) {
+  #clock {
+    display: none;
+  }
+  #language {
+    margin-left: auto;
+  }
+  #basemap {
+    right: 140px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  #home {
+    right: 8px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 365px) {
+  header strong svg {
+    display: none;
+  }
+  header {
+    padding-inline: 6px;
+  }
+  header strong {
+    font-size: 14px;
+  }
+  #dialog,
+  #keyDialog {
+    padding: 14px;
   }
 }

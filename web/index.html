@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SkyTrace · 航班雷达</title>
+    <title data-i18n>FlightTracker · Flight Radar</title>
     <link rel="stylesheet" href="/leaflet.css" />
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/leaflet.js"></script>
+    <script defer src="/i18n.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -24,9 +25,13 @@
           <circle cx="16" cy="16" r="8" />
           <path d="M16 16L26 6" />
           <circle cx="16" cy="16" r="2" /></svg
-        >SkyTrace</strong
-      ><span>航班雷达</span><small id="clock">连接中…</small
-      ><button id="notify">开启起降通知</button>
+        >FlightTracker</strong
+      ><span data-i18n>Flight Radar</span><small id="clock">Connecting…</small>
+      <select id="language" aria-label="Language">
+        <option value="en" lang="en">English</option>
+        <option value="zh-CN" lang="zh-CN">简体中文</option>
+      </select>
+      <button id="notify">Enable alerts</button>
     </header>
     <main>
       <aside>
@@ -34,73 +39,196 @@
           <form id="track">
             <input
               id="flight"
-              placeholder="输入 ICAO 呼号，如 CPA100"
-              aria-label="呼号"
+              placeholder="Callsign or airport, e.g. HKG"
+              aria-label="Callsign or airport code"
               maxlength="8"
               pattern="[a-zA-Z0-9]{1,8}"
               required
-            /><button class="accent">追踪</button>
+            /><button class="accent" data-i18n>Track</button>
           </form>
-          <div id="watch" hidden>
-            <span></span><button id="stop">停止</button>
+          <div id="monitors">
+            <div id="watch" hidden></div>
+            <div class="monitorHeading">
+              <small data-i18n>Monitoring areas</small
+              ><button id="settings" data-i18n>+ Add area</button>
+            </div>
+            <div id="areas"></div>
           </div>
-          <button id="settings"></button>
         </section>
         <nav>
-          <button id="air" class="active">飞机</button
-          ><button id="log">起降记录</button>
+          <button id="air" class="active">Aircraft</button
+          ><button id="log" data-i18n>Flight events</button>
         </nav>
         <div id="list"></div>
         <footer>
-          <span id="sources"></span><button id="keySettings">API 密钥</button>
+          <span id="sources"></span>
+          <div class="sourceActions">
+            <button id="pollSettings" data-i18n>Polling</button>
+            <button id="keySettings" data-i18n>API key</button>
+          </div>
         </footer>
       </aside>
       <article>
         <div id="map"></div>
-        <button id="home">◎ 返回监测区</button>
-        <div id="legend"><i></i> 空中 <i></i> 地面 <i></i> 选中</div>
+        <select id="basemap" aria-label="Map style">
+          <option value="osm" data-i18n>Street · OSM</option>
+          <option value="dark" data-i18n>Dark · OSM</option>
+        </select>
+        <button id="home" data-i18n>◎ Recenter</button>
+        <div id="legend">
+          <i></i> <span data-i18n>Airborne</span> <i></i>
+          <span data-i18n>Ground</span> <i></i> <span data-i18n>Selected</span>
+          <i></i> <span data-i18n>Tracking</span>
+        </div>
         <div id="card" hidden>
-          <button id="close">×</button>
+          <button id="close" aria-label="Close flight details">×</button>
+          <div id="callsign"></div>
+          <small id="nearby" hidden></small>
+          <div id="route" aria-live="polite" hidden></div>
+          <div id="timing" hidden>
+            <div id="flightTimes"></div>
+            <small id="timeNote"></small>
+            <button id="lookupTimes" hidden data-i18n>
+              Check FlightAware times
+            </button>
+          </div>
           <div id="detail"></div>
-          <button id="follow">持续追踪此呼号</button>
+          <button id="follow" data-i18n>Track this callsign</button>
         </div>
       </article>
     </main>
+    <dialog id="pollDialog" aria-labelledby="pollTitle">
+      <form id="pollForm">
+        <h3 id="pollTitle" data-i18n>Polling intervals</h3>
+        <p data-i18n>
+          Seconds between requests for each source. Changes apply to all users.
+        </p>
+        <label
+          >adsb.lol
+          <input
+            name="adsb"
+            type="number"
+            required
+            min="10"
+            max="3600"
+            step="1"
+        /></label>
+        <label
+          >Airplanes.live
+          <input
+            name="airplanes"
+            type="number"
+            required
+            min="10"
+            max="3600"
+            step="1"
+        /></label>
+        <label
+          >OpenSky
+          <input
+            name="opensky"
+            type="number"
+            required
+            min="24"
+            max="3600"
+            step="1"
+        /></label>
+        <p data-i18n>
+          10–3600 seconds (OpenSky: 24–3600). OpenSky credit limits may delay
+          requests.
+        </p>
+        <p data-i18n>
+          Positions older than 60 seconds disappear until the next update.
+        </p>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="pollDefaults" data-i18n>Defaults</button>
+        <button type="button" id="pollCancel" data-i18n>Cancel</button>
+      </form>
+    </dialog>
     <dialog id="keyDialog">
-      <form id="keyForm">
-        <h3>Airplanes.live API Key</h3>
-        <p id="keyStatus"></p>
+      <nav>
+        <button type="button" id="adsbTab">adsb.lol</button>
+        <button type="button" id="airplanesTab" class="active">
+          Airplanes.live
+        </button>
+        <button type="button" id="skyTab">OpenSky</button>
+      </nav>
+      <form id="adsbForm" hidden>
+        <h3 data-i18n>adsb.lol API key</h3>
+        <p id="adsbStatus"></p>
         <input
           type="password"
-          id="apiKey"
-          placeholder="粘贴新密钥"
-          aria-label="Airplanes.live API Key"
+          id="adsbKey"
+          placeholder="Paste a new API key"
+          aria-label="adsb.lol API key"
           autocomplete="off"
           required
           maxlength="1000"
         />
-        <p>
-          密钥将以明文保存在服务端数据库，所有用户共用。<br />下一轮采集时生效。
+        <p data-i18n>
+          Default polling: 180s without a key, 12s with a key. Check your quota
+          before using shorter intervals.
         </p>
-        <button class="accent">保存</button>
-        <button type="button" id="removeKey">清除已保存密钥</button>
-        <button type="button" id="cancelKey">取消</button>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="removeAdsb" data-i18n>Clear saved key</button>
+        <button type="button" id="cancelAdsb" data-i18n>Cancel</button>
+      </form>
+      <form id="keyForm">
+        <h3 data-i18n>Airplanes.live API key</h3>
+        <p id="keyStatus"></p>
+        <input
+          type="password"
+          id="apiKey"
+          placeholder="Paste a new API key"
+          aria-label="Airplanes.live API key"
+          autocomplete="off"
+          required
+          maxlength="1000"
+        />
+        <p data-i18n>Changes take effect on the next update.</p>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="removeKey" data-i18n>Clear saved key</button>
+        <button type="button" id="cancelKey" data-i18n>Cancel</button>
+      </form>
+      <form id="skyForm" hidden>
+        <h3>OpenSky Network</h3>
+        <a
+          href="https://opensky-network.org/my-opensky/account"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-i18n
+          >Create an API client ↗</a
+        >
+        <p id="skyStatus"></p>
+        <p id="skyConfig"></p>
+        <label
+          ><span data-i18n>Client ID</span
+          ><input id="skyID" autocomplete="off" maxlength="1000" required
+        /></label>
+        <label
+          ><span data-i18n>Client secret</span
+          ><input
+            id="skySecret"
+            type="password"
+            autocomplete="off"
+            maxlength="1000"
+            required
+        /></label>
+        <button class="accent" data-i18n>Save</button>
+        <button type="button" id="removeSky" data-i18n>Clear saved key</button>
+        <button type="button" id="cancelSky" data-i18n>Cancel</button>
       </form>
     </dialog>
     <dialog id="dialog">
-      <h3>监测区域</h3>
+      <h3 data-i18n>Monitoring area</h3>
       <form id="area">
         <label
-          >纬度<input
-            type="number"
-            min="-85"
-            max="85"
-            step="any"
-            required
-            id="lat"
+          ><span data-i18n>Latitude</span
+          ><input type="number" min="-85" max="85" step="any" required id="lat"
         /></label>
         <label
-          >经度<input
+          ><span data-i18n>Longitude</span
+          ><input
             type="number"
             min="-180"
             max="180"
@@ -109,18 +237,24 @@
             id="lon"
         /></label>
         <label
-          >半径（海里）<input
-            type="number"
-            min="1"
-            max="250"
-            required
-            id="radius"
+          ><span data-i18n>Radius (NM)</span
+          ><input type="number" min="1" max="250" required id="radius"
         /></label>
-        <button type="button" id="locate">我的位置</button
-        ><button type="button" id="center">地图中心</button>
-        <p>设置对整个服务生效，下一轮采集时更新。</p>
-        <button class="accent">应用范围</button>
-        <button type="button" id="cancel">取消</button>
+        <button type="button" id="locate" data-i18n>My location</button>
+        <button type="button" id="center" data-i18n>Map center</button>
+        <p id="locationStatus" role="status"></p>
+        <div id="approximate" hidden>
+          <p data-i18n>
+            GeoJS can estimate your city using your public IP. Clicking below
+            contacts GeoJS. A VPN may affect accuracy.
+          </p>
+          <button type="button" id="ipLocate" data-i18n>
+            Estimate from IP
+          </button>
+        </div>
+        <p data-i18n>Changes apply to all users on the next update.</p>
+        <button class="accent" id="applyArea" data-i18n>Apply area</button>
+        <button type="button" id="cancel" data-i18n>Cancel</button>
       </form>
     </dialog>
     <div id="message" hidden></div>

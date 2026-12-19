@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/csv"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// OurAirports public domain snapshot: IATA, ICAO, name, latitude, longitude.
+//
+//go:embed airports.csv
+var airportCSV string
+
+type station struct {
+	IATA, ICAO, Name string
+	Lat, Lon         float64
+}
+
+type airportIndex map[string]*station
+
+var currentAirports atomic.Pointer[airportIndex]
+
+func init() {
+	index, err := loadStations(airportCSV)
+	if err != nil {
+		panic(err)
+	}
+	currentAirports.Store(&index)
+}
+
+func stations() airportIndex { return *currentAirports.Load() }
+
+func loadStations(data string) (airportIndex, error) {
+	index := make(airportIndex)
+	r := csv.NewReader(strings.NewReader(data))
+	r.FieldsPerRecord = 5
+	for {
+		row, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		lat, err := strconv.ParseFloat(row[3], 64)
+		if err != nil {
+			return nil, err
+		}
+		lon, err := strconv.ParseFloat(row[4], 64)
+		if err != nil {
+			return nil, err
+		}
+		if !(math.Abs(lat) <= 85 && math.Abs(lon) <= 180) || row[2] == "" {
+			return nil, fmt.Errorf("invalid airport %q", row[2])
+		}
+		a := &station{row[0], row[1], row[2], lat, lon}
+		for _, code := range row[:2] {
+			if code != "" {
+				index[code] = a
+			}
+		}
+	}
+	if len(index) < 10000 || index["HKG"] == nil || index["SFO"] == nil {
+		return nil, fmt.Errorf("incomplete airport index (%d codes)", len(index))
+	}
+	return index, nil
+}
+
+const airportsURL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
+
+func compactAirports(body io.Reader) (string, error) {
+	limited := &io.LimitedReader{R: body, N: 64 << 20}
+	r := csv.NewReader(limited)
+	header, err := r.Read()
+	if err != nil {
+		return "", err
+	}
+	cols := map[string]int{}
+	for _, key := range []string{"type", "iata_code", "icao_code", "name", "latitude_deg", "longitude_deg"} {
+		cols[key] = slices.Index(header, key)
+		if cols[key] < 0 {
+			return "", fmt.Errorf("missing airport column %s", key)
+		}
+	}
+	iata := regexp.MustCompile(`^[A-Z]{3}$`)
+	icao := regexp.MustCompile(`^[A-Z]{4}$`)
+	var buf strings.Builder
+	w := csv.NewWriter(&buf)
+	for {
+		row, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if row[cols["type"]] == "closed" {
+			continue
+		}
+		i := iata.FindString(row[cols["iata_code"]])
+		c := icao.FindString(row[cols["icao_code"]])
+		if i == "" && c == "" {
+			continue
+		}
+		lat := row[cols["latitude_deg"]]
+		n, err := strconv.ParseFloat(lat, 64)
+		if err != nil {
+			return "", err
+		}
+		if math.Abs(n) > 85 {
+			continue
+		}
+		if err = w.Write([]string{i, c, row[cols["name"]], lat, row[cols["longitude_deg"]]}); err != nil {
+			return "", err
+		}
+	}
+	if limited.N == 0 {
+		return "", fmt.Errorf("airport file exceeds limit")
+	}
+	w.Flush()
+	return buf.String(), w.Error()
+}
+
+func (s *server) refreshAirports() error {
+	h := http.Client{Timeout: 60 * time.Second}
+	res, err := h.Get(airportsURL)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("OurAirports: %s", res.Status)
+	}
+	data, err := compactAirports(res.Body)
+	if err != nil {
+		return err
+	}
+	index, err := loadStations(data)
+	if err != nil {
+		return err
+	}
+	if len(index)*10 < len(stations())*9 {
+		return fmt.Errorf("airport index shrank by over 10%%")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = s.db.Exec(ctx, `INSERT INTO airport_cache(id,data) VALUES(true,$1) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data,updated=now()`, data)
+	if err != nil {
+		return err
+	}
+	currentAirports.Store(&index)
+	log.Printf("OurAirports refreshed: %d codes", len(index))
+	return nil
+}
+
+func (s *server) airportUpdates() {
+	tick := time.NewTicker(24 * time.Hour)
+	defer tick.Stop()
+	for {
+		if err := s.refreshAirports(); err != nil {
+			log.Printf("Keeping previous airport index: %v", err)
+		}
+		<-tick.C
+	}
+}

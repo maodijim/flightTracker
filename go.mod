@@ -1,4 +1,4 @@
-module flightTraker
+module github.com/maodijim/flightTracker
 
 go 1.27
 

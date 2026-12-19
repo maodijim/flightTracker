@@ -1,0 +1,232 @@
+const zh = {
+  "Nearby aircraft within 20 NM: {0}": "20 海里内的附近飞机：{0}",
+  "Nearby traffic unavailable": "附近飞机查询暂不可用",
+  Unconfirmed: "未确认",
+  "Airport inferred from ground position": "根据地面位置推测机场",
+  "No nearby airport matched the ground position.":
+    "地面位置未匹配到附近机场。",
+  "adsb.lol API key": "adsb.lol API 密钥",
+  "Default polling: 180s without a key, 12s with a key. Check your quota before using shorter intervals.":
+    "默认采集间隔：无密钥 180 秒，有密钥 12 秒。缩短间隔前请确认配额。",
+  "Saved. Clearing this key restores anonymous access.":
+    "已保存。清除后恢复匿名访问。",
+  "Clear the saved adsb.lol key?": "确认清除已保存的 adsb.lol 密钥？",
+  Polling: "采集频率",
+  "Polling intervals": "采集间隔",
+  Defaults: "恢复默认",
+  "Seconds between requests for each source. Changes apply to all users.":
+    "各数据源的采集间隔（秒）。修改对所有用户生效。",
+  "10–3600 seconds (OpenSky: 24–3600). OpenSky credit limits may delay requests.":
+    "可设为 10–3600 秒（OpenSky：24–3600 秒）。积分限制可能延长 OpenSky 的实际间隔。",
+  "Positions older than 60 seconds disappear until the next update.":
+    "超过 60 秒未更新的位置会暂时从地图消失，直到下次更新。",
+  "Polling intervals saved": "采集间隔已保存",
+  "Create an API client ↗": "创建 API 客户端 ↗",
+  "Client ID": "客户端 ID",
+  "Client secret": "客户端密钥",
+  "Compare route": "核对航线",
+  "Clear saved OpenSky credentials?": "清除已保存的 OpenSky 凭据？",
+  "Saved. Clearing these credentials disables OpenSky.":
+    "已保存。清除后将停用 OpenSky。",
+  Online: "在线",
+  "Not configured": "未配置",
+  "Rate limited": "限流中",
+  "Partial data · Rate limited": "部分数据，限流中",
+  "Partial data": "部分数据",
+  "No API key": "未配置密钥",
+  "Write failed": "写入失败",
+  "Auth failed": "认证失败",
+  Pending: "等待查询",
+  "Request failed": "请求异常",
+  "{0} credits left": "剩余 {0} 积分",
+  "Next check after {0}": "下次查询不早于 {0}",
+  "Looking up…": "查询中…",
+  "Monitoring areas": "监测区域",
+  "+ Add area": "＋ 添加区域",
+  "Remove area": "移除区域",
+  "Up to 5 callsigns and 4 areas": "最多追踪 5 个呼号、监测 4 个区域",
+  "Alerts cover tracked callsigns, or all monitored areas when no callsigns are tracked.":
+    "追踪时通知所有已追踪呼号的起降，否则通知全部监测区内的起降。",
+  "Check FlightAware times": "查询 FlightAware 起降时间",
+  "This FlightAware lookup may incur charges. Continue?":
+    "本次 FlightAware 查询可能收费，是否继续？",
+  "No matching flight times": "没有匹配的航班时间",
+  "Time lookup failed": "起降时间查询失败",
+  "Observed takeoff": "观测起飞",
+  "Observed landing": "观测降落",
+  "Actual takeoff": "实际起飞",
+  "Est. takeoff": "预计起飞",
+  "Est. landing": "预计降落",
+  "Rough ETA": "粗略预计到达",
+  "Local time": "设备本地时间",
+  "Direct distance / ground speed": "直线距离 ÷ 当前地速",
+  "Center map on tracked aircraft": "定位到追踪中的飞机",
+  "Waiting for signal. The map will follow the aircraft when it returns.":
+    "正在等待信号，恢复后地图将自动跟随该飞机。",
+  "FlightTracker · Flight Radar": "FlightTracker · 航班雷达",
+  "Flight Radar": "航班雷达",
+  Language: "语言",
+  "Connecting…": "连接中…",
+  "Callsign or airport, e.g. HKG": "航班呼号或机场代码，如 HKG",
+  "Callsign or airport code": "航班呼号或机场代码",
+  Track: "追踪",
+  Stop: "停止",
+  Aircraft: "飞机",
+  "Flight events": "起降记录",
+  "API key": "API 密钥",
+  "Map style": "选择底图",
+  "Street · OSM": "街道 · OSM",
+  "Dark · OSM": "深色 · OSM",
+  "◎ Recenter": "◎ 返回监测区",
+  Airborne: "空中",
+  Ground: "地面",
+  Selected: "选中",
+  "Close flight details": "关闭航班详情",
+  "Track this callsign": "持续追踪此呼号",
+  "Airplanes.live API key": "Airplanes.live API 密钥",
+  "Paste a new API key": "粘贴新密钥",
+  "Changes take effect on the next update.": "下一轮采集时生效。",
+  Save: "保存",
+  "Clear saved key": "清除已保存密钥",
+  Cancel: "取消",
+  "Monitoring area": "监测区域",
+  Latitude: "纬度",
+  Longitude: "经度",
+  "Radius (NM)": "半径（海里）",
+  "My location": "我的位置",
+  "Map center": "地图中心",
+  "Estimate from IP": "使用 IP 粗略定位",
+  "GeoJS can estimate your city using your public IP. Clicking below contacts GeoJS. A VPN may affect accuracy.":
+    "可使用 GeoJS 按公网 IP 估算城市位置。点击后浏览器会连接 GeoJS，VPN 可能影响结果。",
+  "Changes apply to all users on the next update.":
+    "设置对整个服务生效，下一轮采集时更新。",
+  "Apply area": "应用范围",
+  "Map unavailable. Check your connection and reload.":
+    "底图加载失败，请检查网络后刷新页面。",
+  "No flight events yet": "暂无起降记录",
+  "Waiting for nearby aircraft…": "等待附近的飞机信号…",
+  "Unknown model": "未知机型",
+  Altitude: "高度",
+  Heading: "航向",
+  Updated: "更新",
+  "Last seen": "最后信号",
+  "Looking up airports…": "正在查询起降机场…",
+  "No airport information available": "暂无起降机场信息",
+  "Route unavailable. Retrying shortly.": "航线查询暂不可用，稍后自动重试",
+  "Reference route · ADSBDB": "参考航线 · ADSBDB",
+  "Departure matched · Destination estimated": "起飞位置已匹配 · 目的地为推测",
+  "Arrival matched · Origin estimated": "降落位置已匹配 · 起点为推测",
+  "Observed location differs from the reference route. Airports unconfirmed.":
+    "起降位置与参考航线不符，暂无法确认机场",
+  Origin: "起飞机场",
+  Destination: "目的地机场",
+  "View airport and nearby aircraft": "查看机场及附近飞机",
+  "Could not load flight path": "轨迹加载失败",
+  "Disable alerts": "关闭起降通知",
+  "Enable alerts": "开启起降通知",
+  "Allow notifications on HTTPS or localhost.":
+    "请在 HTTPS 或 localhost 下允许通知。",
+  "Alerts enabled for the tracked flight or, when idle, all nearby takeoffs and landings.":
+    "已开启：追踪时仅提醒指定呼号，否则提醒附近所有起降。",
+  "Collecting…": "采集中…",
+  "Connection error": "连接异常",
+  "Saved. Clearing this key restores the environment key.":
+    "已保存。清除后将使用环境变量中的密钥。",
+  "Saved. Clearing this key disables Airplanes.live.":
+    "已保存。清除后将停用 Airplanes.live。",
+  "Using the environment key. A saved key takes priority.":
+    "正在使用环境变量中的密钥。保存后优先使用新密钥。",
+  "No API key configured": "尚未配置密钥",
+  Edit: "编辑",
+  "Edit monitoring area": "编辑监测区域",
+  Tracking: "追踪中",
+  "Waiting for signal": "等待信号",
+  "Switched to {0}. Nearby aircraft will appear on the next update.":
+    "已切换到 {0}，附近飞机将在下一轮采集后更新。",
+  "Loading monitoring area. Try again shortly.":
+    "正在加载监测区域，请稍后重试。",
+  "Location requires HTTPS or localhost.": "定位需要 HTTPS 或 localhost。",
+  "Geolocation unavailable. Use the map center or IP location.":
+    "浏览器不支持设备定位，请使用地图中心或 IP 定位。",
+  "Locating… Allow location access in your browser.":
+    "正在定位，请允许浏览器访问位置…",
+  "Location found within {0} m. Select Apply area to update.":
+    "已定位，精度约 {0} 米。点击「应用范围」更新监测区域。",
+  "Location denied. Enable location access in browser and system settings, then retry.":
+    "位置权限被拒绝。请在网站设置和系统定位服务中允许此浏览器访问位置，然后重试。",
+  "Location unavailable. Retrying…": "暂时没有获取到位置，正在重试…",
+  "Location timed out": "定位超时",
+  "Location unavailable": "设备无法提供位置",
+  "{0}. Check location services and Wi-Fi or try IP location.":
+    "{0}。请检查系统定位服务和 Wi-Fi，或使用下方的 IP 定位。",
+  "Estimating city…": "正在估算城市位置…",
+  "Unknown city": "未知城市",
+  "IP estimate: {0}. Check the location before applying.":
+    "IP 估算位置：{0}。请核对后点击「应用范围」。",
+  "IP lookup failed. Move the map to your area and choose Map center.":
+    "IP 定位失败。可关闭弹窗，拖动地图到目标区域，再选择「地图中心」。",
+  "Saved key cleared": "已清除保存的密钥",
+  "Key saved. It will be checked on the next update.":
+    "密钥已保存，下一轮采集时验证。",
+  "Clear the saved Airplanes.live key?":
+    "确认清除已保存的 Airplanes.live 密钥？",
+  "Request failed. Try again.": "请求失败，请重试。",
+  "Zoom in": "放大",
+  "Zoom out": "缩小",
+};
+
+// Existing API responses and persisted event records use Chinese labels.
+const apiLabels = {
+  "需要 1–4 个区域，最多追踪 5 个呼号": "Keep 1–4 areas and up to 5 callsigns.",
+  该监测区域已存在: "This area is already monitored.",
+  "配置已更改，请刷新后重试": "Settings changed. Refresh and try again.",
+  起飞: "Takeoff",
+  降落: "Landing",
+  在线: "Online",
+  未配置密钥: "No API key",
+  请求异常: "Request failed",
+  部分数据: "Partial data",
+  限流中: "Rate limited",
+  "部分数据，限流中": "Partial data · Rate limited",
+  写入失败: "Write failed",
+  数据库操作失败: "Database error",
+  无效参数: "Invalid settings",
+  密钥更新失败: "Could not update API key",
+  "未找到机场，请检查 IATA 三字码或 ICAO 四字码":
+    "Airport not found. Check the three-letter IATA or four-letter ICAO code.",
+  "请检查坐标、范围和呼号": "Check the coordinates, radius and callsign.",
+  "请输入有效的 API Key（不含空格或换行）":
+    "Enter a valid API key without spaces or line breaks.",
+};
+let locale = localStorage.getItem("language") === "zh-CN" ? "zh-CN" : "en";
+function t(key, ...args) {
+  const text = locale === "zh-CN" ? (zh[key] ?? key) : key;
+  return text.replace(/\{(\d+)\}/g, (_, n) => args[n]);
+}
+function apiLabel(value) {
+  return locale === "zh-CN" ? value : (apiLabels[value] ?? value);
+}
+const labels = [];
+for (const element of document.querySelectorAll(
+  "[data-i18n], [placeholder], [aria-label]",
+)) {
+  if (element.hasAttribute("data-i18n"))
+    labels.push([
+      element,
+      "textContent",
+      element.textContent.trim().replace(/\s+/g, " "),
+    ]);
+  for (const attr of ["placeholder", "aria-label"]) {
+    if (element.hasAttribute(attr))
+      labels.push([element, attr, element.getAttribute(attr)]);
+  }
+}
+function localizePage() {
+  document.documentElement.lang = locale;
+  document.getElementById("language").value = locale;
+  for (const [el, attr, key] of labels) {
+    if (attr === "textContent") el.textContent = t(key);
+    else el.setAttribute(attr, t(key));
+  }
+}
+localizePage();

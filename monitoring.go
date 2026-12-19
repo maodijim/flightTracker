@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Area struct {
+	Lat, Lon float64
+	Radius   int
+	Airport  string
+}
+type Config struct {
+	Areas    []Area
+	Flights  []string
+	Revision uint64
+}
+
+// Upgrade the original single-area JSON when loading an existing database.
+func readConfig(raw []byte) (Config, error) {
+	var stored struct {
+		Config
+		Area
+		Flight string
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return Config{}, err
+	}
+	c := stored.Config
+	if c.Areas == nil {
+		c.Areas = []Area{stored.Area}
+	}
+	if c.Flights == nil {
+		c.Flights = []string{}
+		if stored.Flight != "" {
+			c.Flights = append(c.Flights, stored.Flight)
+		}
+	}
+	return c, nil
+}
+
+func (c Config) resolved() Config {
+	c.Areas = slices.Clone(c.Areas)
+	index := stations()
+	for i, a := range c.Areas {
+		if s := index[a.Airport]; s != nil {
+			c.Areas[i].Lat, c.Areas[i].Lon = s.Lat, s.Lon
+		}
+	}
+	return c
+}
+
+func (c *Config) validate() error {
+	if len(c.Areas) < 1 || len(c.Areas) > 4 || len(c.Flights) > 5 || c.Flights == nil {
+		return errors.New("需要 1–4 个区域，最多追踪 5 个呼号")
+	}
+	index := stations()
+	for i := range c.Areas {
+		a := &c.Areas[i]
+		a.Airport = strings.ToUpper(strings.TrimSpace(a.Airport))
+		if a.Airport != "" {
+			s := index[a.Airport]
+			if s == nil {
+				return errors.New("未找到机场，请检查 IATA 三字码或 ICAO 四字码")
+			}
+			a.Lat, a.Lon = s.Lat, s.Lon
+		}
+		if a.Lat < -85 || a.Lat > 85 || a.Lon < -180 || a.Lon > 180 || a.Radius < 1 || a.Radius > 250 {
+			return errors.New("请检查坐标、范围和呼号")
+		}
+		for _, b := range c.Areas[:i] {
+			if a.Lat == b.Lat && a.Lon == b.Lon {
+				return errors.New("该监测区域已存在")
+			}
+		}
+	}
+	for i, v := range c.Flights {
+		v = strings.ToUpper(strings.TrimSpace(v))
+		if !flightPattern.MatchString(v) || slices.Contains(c.Flights[:i], v) {
+			return errors.New("请检查坐标、范围和呼号")
+		}
+		c.Flights[i] = v
+	}
+	return nil
+}
+
+func newFlights(before, after Config) []string {
+	var added []string
+	for _, flight := range after.Flights {
+		if !slices.Contains(before.Flights, flight) {
+			added = append(added, flight)
+		}
+	}
+	return added
+}
+
+// Scheduled batches and first lookups share the same per-provider request spacing.
+type requestPacer struct {
+	serial  sync.Mutex
+	mu      sync.Mutex
+	next    time.Time
+	until   time.Time
+	backoff time.Duration
+}
+
+func (p *requestPacer) cooldown() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.until
+}
+
+func (p *requestPacer) fetch(ctx context.Context, source provider, path string) ([]Plane, error) {
+	// Serialize first lookups with scheduled requests so a 429 gates both paths.
+	p.serial.Lock()
+	defer p.serial.Unlock()
+	if until := p.cooldown(); until.After(time.Now()) {
+		return nil, &rateLimit{until}
+	}
+	if err := p.wait(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := source.fetchContext(ctx, path)
+	if limit, ok := err.(*rateLimit); ok {
+		p.mu.Lock()
+		p.backoff = min(15*time.Minute, max(time.Minute, 2*p.backoff))
+		if limit.until.IsZero() {
+			limit.until = time.Now().Add(p.backoff)
+		}
+		p.until = limit.until
+		p.mu.Unlock()
+	}
+	return rows, err
+}
+
+func (p *requestPacer) wait(ctx context.Context) error {
+	if delay := time.Until(p.next); delay > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.next = time.Now().Add(1100 * time.Millisecond)
+	return nil
+}
+
+func (source provider) collect(ctx context.Context, c Config, pacer *requestPacer) ([]Plane, error) {
+	var planes []Plane
+	var failure error
+	seen := map[string]bool{}
+	fetch := func(path, flight string) {
+		if _, limited := failure.(*rateLimit); limited {
+			return
+		}
+		rows, err := pacer.fetch(ctx, source, path)
+		if err != nil {
+			failure = err
+			return
+		}
+		for _, p := range rows {
+			if flight == "" || p.Flight == flight {
+				planes = append(planes, p)
+				seen[p.Flight] = true
+			}
+		}
+	}
+	for _, a := range c.Areas {
+		fetch(fmt.Sprintf("point/%.5f/%.5f/%d", a.Lat, a.Lon, a.Radius), "")
+	}
+	for _, f := range c.Flights {
+		if !seen[f] {
+			fetch("callsign/"+f, f)
+		}
+	}
+	if failure == nil && len(c.Areas) > 0 {
+		pacer.mu.Lock()
+		if !pacer.until.After(time.Now()) {
+			pacer.backoff = 0
+		}
+		pacer.mu.Unlock()
+	}
+	return planes, failure
+}
