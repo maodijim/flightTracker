@@ -34,14 +34,32 @@ type skyStatus struct {
 type openSky struct {
 	creds               skyCredentials
 	tokenURL, statesURL string
-	// Only the periodic collector owns the token and query cursor.
+	// Only the periodic collector owns the token and budget day.
 	token     string
 	expires   time.Time
-	cursor    int
 	budgetDay time.Time
 	mu        sync.Mutex
 	status    skyStatus
 	tracked   map[string]Plane
+	parked    map[string]skyStop
+}
+
+type skyStop struct{ since, last time.Time }
+
+func (p skyStop) interval(now time.Time) time.Duration {
+	if p.since.IsZero() || now.Sub(p.since) < 5*time.Minute {
+		return 0
+	}
+	if now.Sub(p.since) < 30*time.Minute {
+		return 5 * time.Minute
+	}
+	return 10 * time.Minute
+}
+
+// Allow a parked aircraft to survive its deliberately skipped polls.
+func (s *openSky) expired(p Plane, now time.Time) bool {
+	stop := s.parked[p.Flight]
+	return now.Sub(p.At) > 5*time.Minute+stop.interval(p.At)
 }
 
 func newOpenSky(creds skyCredentials) *openSky {
@@ -65,13 +83,23 @@ func (s *openSky) due() bool { return !time.Now().Before(s.snapshot().Next) }
 func (s *openSky) remember(flights []string, all map[string]Plane) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.parked == nil {
+		s.parked = make(map[string]skyStop)
+	}
 	for f, p := range s.tracked {
-		if time.Since(p.At) > 5*time.Minute {
+		if s.expired(p, time.Now()) {
 			delete(s.tracked, f)
+			delete(s.parked, f)
 		}
 	}
 	for _, p := range all {
 		if len(p.Hex) == 6 && slices.Contains(flights, p.Flight) && p.At.After(s.tracked[p.Flight].At) {
+			stop := s.parked[p.Flight]
+			if p.Ground == nil || !*p.Ground || p.Speed == nil || *p.Speed >= 1 {
+				delete(s.parked, p.Flight)
+			} else if stop.since.IsZero() || s.tracked[p.Flight].Hex != p.Hex {
+				s.parked[p.Flight] = skyStop{since: p.At}
+			}
 			s.tracked[p.Flight] = p
 		}
 	}
@@ -139,7 +167,7 @@ func (s *openSky) queries(c Config) []skyQuery {
 	defer s.mu.Unlock()
 	for _, flight := range c.Flights {
 		p, ok := s.tracked[flight]
-		if !ok || time.Since(p.At) > 5*time.Minute {
+		if !ok || s.expired(p, time.Now()) {
 			continue
 		}
 		if !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
@@ -158,6 +186,27 @@ func insideArea(a Area, p Plane) bool {
 }
 
 var skyHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// Keep the whole batch when any aircraft needs a lookup.
+func (s *openSky) trackingDue(ids []string, now time.Time, sent bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	due := false
+	for f, p := range s.tracked {
+		if !slices.Contains(ids, p.Hex) {
+			continue
+		}
+		stop := s.parked[f]
+		if now.Sub(stop.last) >= stop.interval(p.At) {
+			due = true
+		}
+		if sent && !stop.since.IsZero() {
+			stop.last = now
+			s.parked[f] = stop
+		}
+	}
+	return due
+}
 
 func (s *openSky) authorize(ctx context.Context) error {
 	if s.token != "" && time.Now().Before(s.expires) {
@@ -246,28 +295,46 @@ func (s *openSky) collect(parent context.Context, c Config) ([]Plane, error) {
 	if now.Before(status.Next) {
 		return nil, nil
 	}
-	q := queries[s.cursor%len(queries)]
-	s.cursor++
 	day := now.UTC().Truncate(24 * time.Hour)
 	if status.Status == "Rate limited" || !day.Equal(s.budgetDay) {
 		status.Remaining = nil
 	}
 	s.budgetDay = day
-	if status.Remaining != nil && *status.Remaining < q.cost {
-		// Prefer a cheaper eligible query until the credit window rolls over.
-		for _, candidate := range queries {
-			if candidate.cost <= *status.Remaining {
-				q = candidate
-				break
+	var all []Plane
+	spent := 0
+	for _, q := range queries {
+		if status.Remaining != nil && *status.Remaining < q.cost {
+			continue
+		}
+		if ids := q.params["icao24"]; len(ids) > 0 && !s.trackingDue(ids, time.Now(), false) {
+			continue
+		}
+		if spent > 0 {
+			select {
+			case <-parent.Done():
+				return all, parent.Err()
+			case <-time.After(1100 * time.Millisecond):
 			}
 		}
-		if q.cost > *status.Remaining {
-			s.mu.Lock()
-			s.status = skyStatus{"Rate limited", status.Remaining, now.UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second)}
-			s.mu.Unlock()
-			return nil, nil
+		rows, err := s.fetchQuery(parent, c, q, status, spent)
+		all = append(all, rows...)
+		status = s.snapshot()
+		if err != nil || status.Status == "Rate limited" {
+			return all, err
 		}
+		spent += q.cost
 	}
+	if spent == 0 && status.Remaining != nil && !slices.ContainsFunc(queries, func(q skyQuery) bool { return q.cost <= *status.Remaining }) {
+		s.mu.Lock()
+		s.status = skyStatus{"Rate limited", status.Remaining, day.Add(24*time.Hour + time.Second)}
+		s.mu.Unlock()
+	}
+	return all, nil
+}
+
+func (s *openSky) fetchQuery(parent context.Context, c Config, q skyQuery, status skyStatus, spent int) ([]Plane, error) {
+	now := time.Now()
+	ids := q.params["icao24"]
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
 	status.Status = "Request failed"
@@ -288,6 +355,9 @@ func (s *openSky) collect(parent context.Context, c Config) ([]Plane, error) {
 			status.Next = now
 			return nil, err
 		}
+		if len(ids) > 0 {
+			s.trackingDue(ids, now, true)
+		}
 		res, err := skyHTTP.Do(req)
 		if err != nil {
 			return nil, err
@@ -299,12 +369,19 @@ func (s *openSky) collect(parent context.Context, c Config) ([]Plane, error) {
 		}
 		defer res.Body.Close()
 		if res.StatusCode == 429 || res.StatusCode == 200 {
-			status = skyBudget(time.Now(), status.Remaining, res.Header, res.StatusCode, q.cost)
+			at := time.Now()
+			status = skyBudget(at, status.Remaining, res.Header, res.StatusCode, q.cost)
+			if spent > 0 && status.Status == "Online" {
+				status.Next = minTime(at.Add(status.Next.Sub(at)*time.Duration(spent+q.cost)/time.Duration(q.cost)), at.UTC().Truncate(24*time.Hour).Add(24*time.Hour+time.Second))
+			}
 		}
 		if res.StatusCode != 200 {
 			return nil, fmt.Errorf("states HTTP %d", res.StatusCode)
 		}
 		rows, err := decodeSky(res.Body, q, c.Flights, time.Now())
+		if err == nil && q.area != nil && len(skyBoxes(*q.area)) == 1 {
+			recordArea(ctx, *q.area, rows)
+		}
 		if err != nil && status.Status == "Online" {
 			status.Status = "Request failed"
 		}

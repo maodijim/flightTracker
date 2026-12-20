@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestCargoAlias(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/CA8418" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"response":{"flightroute":{"callsign_icao":"CCA8418","callsign_iata":"CA8418","origin":{"name":"LAX"},"destination":{"name":"PVG"}}}}`))
+	}))
+	defer srv.Close()
+	r := httptest.NewRequest("GET", "/", nil)
+	r.SetPathValue("flight", "CAO8418")
+	w := httptest.NewRecorder()
+	routeHandler(srv.URL+"/")(w, r)
+	if !strings.Contains(w.Body.String(), `"callsign_icao":"CAO8418"`) {
+		t.Fatal(w.Body.String())
+	}
+}
+
 func TestDAL335GroundMatch(t *testing.T) {
 	a := nearbyAirport(37.6068, -122.3808)
 	if a == nil || a.IATA != "SFO" {

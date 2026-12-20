@@ -984,3 +984,22 @@ label input {
     padding: 14px;
   }
 }
+.airport-pin {
+  text-align: center;
+  color: #fff;
+  font: bold 11px/15px system-ui;
+}
+.airport-pin::before {
+  content: "✈︎";
+  display: block;
+  margin: auto;
+  width: 21px;
+  line-height: 21px;
+  font-size: 16px;
+  border-radius: 50%;
+  background: #155db0;
+  border: 1.5px solid white;
+  box-shadow: 0 1px 4px #0006;
+}
+.airport-pin span { background: #123965; border-radius: 4px; padding: 1px 4px; }
+.airport-info button { display:block; margin-top: 9px; background:#155db0; color:white; padding:8px 12px; }

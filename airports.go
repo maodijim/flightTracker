@@ -41,6 +41,30 @@ func init() {
 
 func stations() airportIndex { return *currentAirports.Load() }
 
+func mapAirports(w http.ResponseWriter, r *http.Request) {
+	var bounds [4]float64
+	for i, key := range []string{"south", "north", "west", "east"} {
+		v, err := strconv.ParseFloat(r.URL.Query().Get(key), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			http.Error(w, "Invalid bounds", 400)
+			return
+		}
+		bounds[i] = v
+	}
+	south, north, west, east := bounds[0], bounds[1], bounds[2], bounds[3]
+	result := []*station{}
+	for code, a := range stations() {
+		if a.IATA != "" && code != a.IATA || a.Lat < south || a.Lat > north {
+			continue
+		}
+		lon := a.Lon + 360*math.Ceil((west-a.Lon)/360)
+		if lon <= east {
+			result = append(result, a)
+		}
+	}
+	reply(w, result)
+}
+
 func loadStations(data string) (airportIndex, error) {
 	index := make(airportIndex)
 	r := csv.NewReader(strings.NewReader(data))

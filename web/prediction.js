@@ -2,7 +2,7 @@
 function predictPosition(p, destination, now = Date.now()) {
   const minutes = (now - Date.parse(p.At)) / 60000;
   if (
-    !(minutes >= 1 && minutes <= 360) ||
+    !Number.isFinite(minutes) || minutes < 1 ||
     p.Ground !== false ||
     !(p.Speed >= 100 && p.Speed <= 750) ||
     !Number.isFinite(p.Track) ||
@@ -36,14 +36,23 @@ function predictPosition(p, destination, now = Date.now()) {
           Math.sin(lat) * Math.sin(end) +
             Math.cos(lat) * Math.cos(end) * Math.cos(delta),
         );
-        if (distance <= angle + 5 / radius) return null;
+        // Clip the final step to the remaining arc, including date-line crossings.
+        if (distance <= angle + 1e-12) {
+          const endLon = destination[1] + 360 * Math.round((lon / rad - destination[1]) / 360);
+          path.push([destination[0], endLon]);
+          return {
+            Lat: destination[0], Lon: endLon, Track: bearing / rad, path,
+            stopped: true, minutes: Math.floor(minutes),
+            nm: Math.round(p.Speed * elapsed / 60 + distance * radius),
+          };
+        }
         const turn = bearing - heading;
         heading +=
           Math.atan2(Math.sin(turn), Math.cos(turn)) *
           Math.min(1, elapsed / 20);
       }
     }
-    if (minutes > 30 && (!routed || p.Alt < 20000 || p.Speed < 250))
+    if (minutes > 30 && !routed)
       return null;
     const next = Math.asin(
       Math.sin(lat) * Math.cos(angle) +

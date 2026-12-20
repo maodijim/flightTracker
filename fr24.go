@@ -36,6 +36,7 @@ func (s provider) collectFR24(ctx context.Context, c Config, pacer *requestPacer
 		}
 	}
 	for _, area := range c.Areas {
+		start := len(planes)
 		for _, box := range skyBoxes(area) {
 			q := box.params
 			bounds := strings.Join([]string{q.Get("lamax"), q.Get("lamin"), q.Get("lomin"), q.Get("lomax")}, ",")
@@ -49,6 +50,7 @@ func (s provider) collectFR24(ctx context.Context, c Config, pacer *requestPacer
 				}
 			}
 		}
+		recordArea(ctx, area, planes[start:])
 	}
 	return planes, nil
 }

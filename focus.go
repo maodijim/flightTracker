@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const focusRadius = 20
+const focusRadius = 30
 
 type focusLease struct {
 	Flight, Hex string

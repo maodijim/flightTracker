@@ -13,16 +13,29 @@ import (
 var providerNames = [...]string{"adsb.lol", "Airplanes.live", "OpenSky", exchangeName, fiName, fr24Name}
 
 type sourcePolicy struct {
-	Mode    string `json:"mode"`
-	Area    int    `json:"area"`
-	Delay   int    `json:"delay"`
-	Daily   int    `json:"daily"`
-	Monthly int    `json:"monthly"`
+	provider   string
+	AreaWindow int    `json:"areaWindow"`
+	Coverage   int    `json:"coverage"`
+	Resample   int    `json:"resample"`
+	PaidBackup bool   `json:"paidBackup"`
+	Strategy   string `json:"strategy"`
+	Window     int    `json:"window"`
+	Mode       string `json:"mode"`
+	Area       int    `json:"area"`
+	Delay      int    `json:"delay"`
+	Daily      int    `json:"daily"`
+	Monthly    int    `json:"monthly"`
 }
 type policies map[string]sourcePolicy
 
 func (ps policies) valid() bool {
 	for name, p := range ps {
+		if p.AreaWindow < 0 || p.AreaWindow > 60 || p.Coverage < 0 || p.Coverage > 100 || p.Resample < 0 || p.Resample > 60 {
+			return false
+		}
+		if !slices.Contains([]string{"", "smart", "standard", "alternating"}, p.Strategy) || p.Window < 0 || p.Window > 60 {
+			return false
+		}
 		minSeconds := 10
 		if name == "OpenSky" {
 			minSeconds = 24
@@ -33,11 +46,29 @@ func (ps policies) valid() bool {
 	}
 	return true
 }
-func (s *server) policy(i int) sourcePolicy {
+func (s *server) policy(i int) (rule sourcePolicy) {
+	defer func() {
+		rule.provider = providerNames[i]
+		if rule.AreaWindow == 0 {
+			rule.AreaWindow = rule.Window
+		}
+		if rule.Coverage == 0 {
+			rule.Coverage = 60
+		}
+		if rule.Resample == 0 {
+			rule.Resample = 10
+		}
+	}()
 	if p, ok := s.rules[providerNames[i]]; ok {
+		if p.Strategy == "" || i == 2 && p.Strategy == "alternating" {
+			p.Strategy = "smart"
+		}
+		if p.Window == 0 {
+			p.Window = 15
+		}
 		return p
 	}
-	p := sourcePolicy{Mode: "all", Delay: 120}
+	p := sourcePolicy{Mode: "all", Delay: 120, Strategy: "smart", Window: 15}
 	if i == 5 && s.polling.FR24Areas == 0 {
 		p.Mode = "tracking"
 	}
@@ -68,6 +99,14 @@ func (s *server) plan(now time.Time, immediate bool) schedule {
 		}
 		if !immediate && s.areaStart[i].Equal(now) {
 			plan.areas |= bit
+		}
+		if i != 2 && rule.Strategy == "alternating" && plan.areas&plan.tracking&bit != 0 {
+			if s.nextTrack&bit != 0 {
+				plan.areas &^= bit
+			} else {
+				plan.tracking &^= bit
+			}
+			s.nextTrack ^= bit
 		}
 	}
 	return plan

@@ -32,11 +32,14 @@ type server struct {
 	areaStart   [6]time.Time
 	rules       policies
 	seen        map[string]time.Time
+	fallback    fr24Fallback
 	fr24Key     string
 	exchangeKey string
 	sky         *openSky
 	skySaved    bool
 	pacers      [6]requestPacer
+	smart       smartCache
+	nextTrack   sourceMask
 	writeMu     sync.Mutex
 	db          *pgxpool.Pool
 	mu          sync.RWMutex
@@ -132,6 +135,7 @@ func main() {
 	mux.HandleFunc("GET /api/imports", s.importList)
 	mux.HandleFunc("GET /api/imports/{id}", s.importReplay)
 	mux.HandleFunc("GET /api/airport-near", airportNear)
+	mux.HandleFunc("GET /api/airports", mapAirports)
 	mux.HandleFunc("GET /api/route/{flight}", routeHandler("https://api.adsbdb.com/v0/callsign/"))
 	mux.HandleFunc("POST /api/times/{flight}", timesHandler("https://aeroapi.flightaware.com/aeroapi/flights/", os.Getenv("AEROAPI_KEY")))
 	mux.HandleFunc("PUT /api/config", s.configure)
@@ -177,6 +181,7 @@ func (s *server) sample(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := s.savedKey
+	s.scheduleFR24Fallback(now)
 	if key == "" {
 		key = os.Getenv("AIRPLANES_API_KEY")
 	}
@@ -244,11 +249,15 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 	if ready&skySource != 0 && sky != nil {
 		count++
 		go func() {
-			rows, err := sky.collect(ctx, plan.query(2, c))
+			rows, err := s.smart.run(ctx, plan.rules[2], plan.query(2, c), sky.collect)
 			ch <- result{"OpenSky", rows, err}
 		}()
 	}
-	for i, source := range sources {
+	for _, i := range []int{4, 0, 1, 3, 5} {
+		source, enabled := sources[i]
+		if !enabled {
+			continue
+		}
 		if ready&(1<<i) == 0 || (plan.tracking|plan.areas)&(1<<i) == 0 {
 			continue
 		}
@@ -259,13 +268,16 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 		}
 		count++
 		go func() {
-			planes, err := source.collect(ctx, query, &s.pacers[i])
+			planes, err := s.smart.run(ctx, plan.rules[i], query, func(ctx context.Context, q Config) ([]Plane, error) { return source.collect(ctx, q, &s.pacers[i]) })
 			ch <- result{source.name, planes, err}
 		}()
 	}
 	all := map[string]Plane{}
 	for range count {
 		r := <-ch
+		if r.err == errSkipped {
+			continue
+		}
 		if r.name != "OpenSky" {
 			status[r.name] = "Online"
 		}
@@ -478,6 +490,9 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	exchangeEnv := os.Getenv("ADSBEXCHANGE_API_KEY") != ""
 	sky, skySaved := s.sky, s.skySaved
 	poll := s.polling
+	sdk := poll.sdkSettings()
+	poll.SDK = &sdk
+	sdkStatus := s.fallback.status(sdk, time.Now())
 	rules := policies{}
 	for i, n := range providerNames {
 		rules[n] = s.policy(i)
@@ -495,30 +510,32 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 		focus = focusLease{}
 	}
 	s.mu.RUnlock()
-	if status != nil {
-		status = maps.Clone(status)
-		switch {
-		case !frSaved && !frEnv:
-			status[fr24Name] = "No API key"
-		case poll.FR24 == 0:
-			status[fr24Name] = "Disabled"
-		case rules[fr24Name].Mode == "tracking" && len(c.Flights) == 0:
-			status[fr24Name] = "No tracked flights"
-		case status[fr24Name] == "":
-			status[fr24Name] = "Collecting…"
-		}
-		if poll.Fi == 0 {
-			delete(status, fiName)
-		} else if status[fiName] == "" {
-			status[fiName] = "Collecting…"
-		}
-		if !exchangeSaved && !exchangeEnv {
-			status[exchangeName] = "No API key"
-		} else if status[exchangeName] == "" {
-			status[exchangeName] = "Collecting…"
-		}
+	status = maps.Clone(status)
+	if status == nil {
+		status = map[string]string{}
 	}
-	if status != nil && !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
+	status[sdkName] = sdkStatus
+	switch {
+	case !frSaved && !frEnv:
+		status[fr24Name] = "No API key"
+	case poll.FR24 == 0:
+		status[fr24Name] = "Disabled"
+	case rules[fr24Name].Mode == "tracking" && len(c.Flights) == 0:
+		status[fr24Name] = "No tracked flights"
+	case status[fr24Name] == "":
+		status[fr24Name] = "Collecting…"
+	}
+	if poll.Fi == 0 {
+		delete(status, fiName)
+	} else if status[fiName] == "" {
+		status[fiName] = "Collecting…"
+	}
+	if !exchangeSaved && !exchangeEnv {
+		status[exchangeName] = "No API key"
+	} else if status[exchangeName] == "" {
+		status[exchangeName] = "Collecting…"
+	}
+	if !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
 		status["Airplanes.live"] = "No API key"
 	}
 	var planes, events, lastKnown json.RawMessage

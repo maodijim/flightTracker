@@ -88,6 +88,22 @@ func routeHandler(base string) http.HandlerFunc {
 			http.Error(w, "航线服务暂不可用", 502)
 			return
 		}
+		// Air China Cargo flights can be listed under Air China's CA number.
+		alias := ""
+		if res.StatusCode == http.StatusNotFound && strings.HasPrefix(flight, "CAO") && strings.Trim(flight[3:], "0123456789") == "" {
+			res.Body.Close()
+			alias = "CA" + flight[3:]
+			retry, err := http.NewRequestWithContext(r.Context(), http.MethodGet, base+alias, nil)
+			if err != nil {
+				http.Error(w, "航线服务配置错误", 500)
+				return
+			}
+			res, err = client.Do(retry)
+			if err != nil {
+				http.Error(w, "航线服务暂不可用", 502)
+				return
+			}
+		}
 		defer res.Body.Close()
 		var data struct {
 			Response struct {
@@ -107,6 +123,13 @@ func routeHandler(base string) http.HandlerFunc {
 			return
 		}
 		route := data.Response.Route
+		if route != nil && alias != "" {
+			if route.IATA != alias || (route.Callsign != "CCA"+flight[3:] && route.Callsign != flight) {
+				route = nil
+			} else {
+				route.Callsign = flight
+			}
+		}
 		if route != nil && (route.Callsign != flight || route.Origin.Name == "" || route.Destination.Name == "") {
 			route = nil
 		}

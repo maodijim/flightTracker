@@ -111,6 +111,16 @@ function drawProgress(origin, destination) {
 }
 const predictedLayer = L.layerGroup().addTo(map);
 let estimate = null;
+let cameraPaused = false;
+function pauseCamera() {
+  if (playback || (!selected && !following)) return;
+  cameraPaused = true;
+  if (lastState) renderMonitors(lastState);
+}
+map.on("dragstart", pauseCamera);
+map.getContainer().addEventListener("keydown", (e) => {
+  if (e.key.startsWith("Arrow")) pauseCamera();
+});
 function drawPrediction() {
   const previous = estimate;
   predictedLayer.clearLayers();
@@ -120,10 +130,12 @@ function drawPrediction() {
       : null;
   $("estimate").hidden = !estimate;
   if (!estimate) {
-    if (previous && selected) map.panTo(coords(selected), { animate: false });
+    if (!cameraPaused && previous && selected) map.panTo(coords(selected), { animate: false });
     return;
   }
   const label = t(
+    estimate.stopped ? "Prediction ended near destination · Arrival unconfirmed" :
+    estimate.minutes >= 360 ? "Estimated · Very low confidence" :
     estimate.minutes >= 30 ? "Estimated · Low confidence" : "Estimated",
   );
   $("estimate").textContent =
@@ -147,7 +159,7 @@ function drawPrediction() {
       offset: [0, 12],
     })
     .addTo(predictedLayer);
-  if (!previous || following || previous.routed !== estimate.routed)
+  if (!cameraPaused && (!previous || following || previous.routed !== estimate.routed))
     map.panTo(coords(estimate), { animate: false });
 }
 function drawDestinationLine() {
@@ -234,7 +246,7 @@ const focusTab = Array.from(crypto.getRandomValues(new Uint32Array(4))).join(
   "-",
 );
 const focusRing = L.circle([0, 0], {
-  radius: 20 * 1852,
+  radius: 30 * 1852,
   color: "#ffc45e",
   weight: 1,
   dashArray: "4 6",
@@ -351,7 +363,7 @@ function draw() {
     const first = new Set([focus, ...nearby]);
     ordered = [...first, ...planes.filter((p) => !first.has(p))];
     $("nearby").textContent = t(
-      "Nearby aircraft within 20 NM: {0}",
+      "Nearby aircraft within 30 NM: {0}",
       nearby.length,
     );
   }
@@ -956,10 +968,38 @@ async function groundAirport(event) {
     return null;
   }
 }
+// Only bridge long gaps for the displayed trail, never for event inference.
+function sameCruise(a, b, gap) {
+  if (!a.Flight || a.Flight !== b.Flight || a.Hex !== b.Hex ||
+      a.Ground !== false || b.Ground !== false ||
+      !(a.Alt >= 20000 && b.Alt >= 20000) || gap > 8 * 3600000) return false;
+  const knots = map.distance(coords(a), coords(b)) / 1852 * 3600000 / gap;
+  return knots >= 200 && knots <= 750;
+}
+function liveTrail(points, p) {
+  const path = [p];
+  for (let i = points.length - 1; i >= 0; i--) {
+    const a = points[i], next = path.at(-1);
+    const gap = Date.parse(next.At) - Date.parse(a.At);
+    if (gap <= 0) continue;
+    if (a.Hex !== p.Hex || (a.Flight && p.Flight && a.Flight !== p.Flight) ||
+        (gap > 3600000 && !sameCruise(a, next, gap)) ||
+        (a.Ground && next.Ground === false)) break;
+    // Follow the current marker's copy of the world across the date line.
+    const shift = 360 * Math.round((next.Lon - a.Lon) / 360);
+    path.push(shift ? { ...a, Lon: a.Lon + shift } : a);
+  }
+  return path.reverse();
+}
+let trailKey;
 async function historyLine() {
   const p = selected;
-  trail.setLatLngs([]);
-  signalGaps.setLatLngs([]);
+  const key = p && `${p.Hex}:${p.Flight}`;
+  if (!p || key !== trailKey) {
+    trail.setLatLngs([]);
+    signalGaps.setLatLngs([]);
+    trailKey = key;
+  }
   if (!p) return;
   try {
     const points = await api(
@@ -978,30 +1018,15 @@ async function historyLine() {
     }
     transition = event;
     departureSeen = departure?.takeoff ? departure.at : null;
-    firstSample = p;
-    for (let i = points.length - 1; i >= 0; i--) {
-      const a = points[i];
-      if (Date.parse(a.At) > Date.parse(p.At)) continue;
-      if (
-        (a.Flight && p.Flight && a.Flight !== p.Flight) ||
-        Date.parse(firstSample.At) - Date.parse(a.At) > 3600000
-      )
-        break;
-      firstSample = a;
-      if (!a.Ground && points[i - 1]?.Ground) break;
-    }
+    const path = liveTrail(points, p);
+    firstSample = path[0];
     checkFlight(points, p);
     renderTimes();
     renderRoute();
     const segments = [],
       gaps = [];
     let prev;
-    for (const a of points) {
-      if (Date.parse(a.At) > Date.parse(p.At)) break;
-      if (p.Flight && a.Flight && a.Flight !== p.Flight) {
-        prev = null;
-        continue;
-      }
+    for (const a of path) {
       if (splitTrack(prev, a, gaps)) segments.push([]);
       segments.at(-1).push(coords(a));
       prev = a;
@@ -1346,7 +1371,7 @@ map.on("click", () => {
 // Leaflet only watches window resizes. The sheet changes the map's own height.
 new ResizeObserver(() => {
   map.invalidateSize({ animate: false, debounceMoveend: true });
-  if (selected && !card.hidden && handle.offsetWidth)
+  if (!cameraPaused && selected && !card.hidden && handle.offsetWidth)
     map.panTo(coords(estimate || selected), { animate: false });
 }).observe($("map"));
 function choose(p, follow = false) {
@@ -1354,6 +1379,7 @@ function choose(p, follow = false) {
   archiveRequest++;
   if (playback) stopReplay();
   following = follow ? p.Flight : "";
+  cameraPaused = false;
   selected = p;
   if (p) map.panTo(coords(p), { animate: false });
   draw();
@@ -1523,6 +1549,7 @@ async function refresh() {
       if (!playback) home();
     }
     lastState = data;
+    if (location.hash === "#polling-sdk" && !$('pollDialog').open) openSDKSettings();
     renderStatus(data);
     if (playback) {
       alertEvents();
@@ -1532,12 +1559,12 @@ async function refresh() {
     if (target) {
       planes = [target, ...planes.filter((p) => p !== target)];
       selected = target;
-      map.panTo(coords(target));
+      if (!cameraPaused) map.panTo(coords(target));
     } else if (following && data.lastKnown?.[following]) {
       const last = data.lastKnown[following];
       if (!selected || selected.Hex !== last.Hex || selected.At !== last.At) {
         selected = last;
-        map.panTo(coords(last), { animate: false });
+        if (!cameraPaused) map.panTo(coords(last), { animate: false });
       }
     }
     if (selected && !following)
@@ -1571,6 +1598,7 @@ function renderStatus(data) {
         "Airplanes.live": data.polling.airplanes,
         "ADS-B Exchange": data.polling.exchange,
         Flightradar24: data.polling.fr24,
+        "FR24 unofficial": data.polling.sdk?.mode === "area" ? data.polling.sdk.area || data.polling.sdk.interval : data.polling.sdk?.interval,
         "adsb.fi": data.polling.fi,
       }[k];
       const rule = data.rules?.[k];
@@ -1660,7 +1688,7 @@ function renderMonitors(data) {
         () => focusFlight(f),
         `${t("Center map on tracked aircraft")} ${f}`,
       );
-      focus.classList.toggle("active", following === f);
+      focus.classList.toggle("active", !cameraPaused && following === f);
       return row(
         focus,
         button(
@@ -1723,6 +1751,56 @@ function focusArea(area) {
   choose(null);
   map.panTo(coords(area), { animate: false });
 }
+const airportPins = L.layerGroup().addTo(map);
+map.createPane("airports").style.zIndex = 610;
+let airportBounds, airportZoom, airportRequest;
+async function updateAirportPins() {
+  const zoom = map.getZoom(), view = map.getBounds();
+  if (zoom === airportZoom && airportBounds?.contains(view)) return;
+  airportRequest?.abort();
+  if (zoom < 6) {
+    airportBounds = null;
+    airportPins.clearLayers();
+    return;
+  }
+  const bounds = view.pad(0.3), request = airportRequest = new AbortController();
+  const params = new URLSearchParams({south:bounds.getSouth(), north:bounds.getNorth(),
+    west:bounds.getWest(), east:bounds.getEast()});
+  let list;
+  try {
+    list = await api(`airports?${params}`, {signal:request.signal});
+  } catch { return; }
+  if (request.signal.aborted || map.getZoom() !== zoom) return;
+  airportBounds = bounds;
+  airportZoom = zoom;
+  airportPins.clearLayers();
+  const rank = a => (a.IATA ? 2 : 0) + (/international/i.test(a.Name) ? 1 : 0);
+  list.sort((a,b) => rank(b)-rank(a) || a.Name.localeCompare(b.Name));
+  const placed = [];
+  for (const a of list) {
+    if (!a.IATA && zoom < 9) continue;
+    const code = a.IATA || a.ICAO;
+    const pos = [a.Lat, a.Lon + 360*Math.round((map.getCenter().lng-a.Lon)/360)];
+    const point = map.project(pos,zoom);
+    if (placed.some(p => Math.abs(p.x-point.x)<56 && Math.abs(p.y-point.y)<44)) continue;
+    placed.push(point);
+    const badge = document.createElement("span");
+    badge.textContent = code;
+    const icon = L.divIcon({className:"airport-pin", html:badge, iconSize:[48,40], iconAnchor:[24,12],popupAnchor:[0,-12]});
+    const marker = L.marker(pos,{pane:"airports",icon,title:`${code} · ${a.Name}`});
+    marker.bindPopup(() => {
+      const box = document.createElement("div"), action = document.createElement("button");
+      box.className = "airport-info";
+      box.textContent = `${[a.IATA,a.ICAO].filter(Boolean).join(" / ")} · ${a.Name}`;
+      action.textContent = t("Monitor nearby aircraft");
+      action.onclick = () => {marker.closePopup(); visitAirport(code);};
+      box.append(action);
+      return box;
+    }).addTo(airportPins);
+  }
+}
+map.on("moveend", updateAirportPins);
+updateAirportPins();
 async function visitAirport(code) {
   if (!config) return;
   const existing = config.Areas.find(
@@ -1957,10 +2035,21 @@ const providerSites = {
   exchange: "https://www.adsbexchange.com/",
   fr24: "https://www.flightradar24.com/",
 };
+const sdkFields = {
+  interval: ["Base interval (s, 0 = off)", 60, 0, 3600],
+  area: ["Area interval (s)", 0, 0, 3600],
+  areaWindow: ["Area dedup (s)", 15, 1, 60],
+  coverage: ["Min. coverage (%)", 60, 1, 100],
+  resample: ["Resample (min)", 10, 1, 60],
+  delay: ["Signal gap (s)", 120, 60, 86400],
+  spacing: ["Between batches (s)", 15, 10, 3600],
+  cooldown: ["Error cooldown (s)", 600, 60, 86400],
+  timeout: ["Lookup timeout (s)", 10, 1, 60],
+};
 function fillPolling(values, rules = {}) {
   const root = $("providerRules");
   root.replaceChildren();
-  for (const [id, name] of Object.entries(pollProviders)) {
+  for (const [id, name] of Object.entries({...pollProviders, sdk: "FR24 unofficial (SDK)"})) {
     const p = rules[name] || {
       mode: id === "fr24" ? "tracking" : "all",
       delay: 120,
@@ -1972,7 +2061,7 @@ function fillPolling(values, rules = {}) {
     group.dataset.id = id;
     const legend = document.createElement("legend");
     const link = document.createElement("a");
-    link.href = providerSites[id];
+    link.href = id === "sdk" ? "https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go" : providerSites[id];
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = name;
@@ -1982,11 +2071,15 @@ function fillPolling(values, rules = {}) {
     group.append(legend);
     function field(label, key, value, min, max) {
       const row = document.createElement("label"),
-        el = document.createElement(key === "mode" ? "select" : "input");
+        el = document.createElement(["mode","strategy"].includes(key) ? "select" : "input");
       row.append(t(label), el);
       group.append(row);
       el.name = key === id ? id : `${id}-${key}`;
-      if (key === "mode") {
+      if (key === "strategy") {
+        el.add(new Option(t("Smart"), "smart"));
+        el.add(new Option(t("Standard"), "standard"));
+        if (id !== "opensky" && id !== "sdk") el.add(new Option(t("Alternating"), "alternating"));
+      } else if (key === "mode") {
         for (const [mode, title] of Object.entries({
           all: "Callsigns and areas",
           tracking: "Tracked callsigns only",
@@ -2005,7 +2098,30 @@ function fillPolling(values, rules = {}) {
         });
       el.value = value;
     }
+    if (id === "sdk") {
+      const intro = document.createElement("small");
+      intro.textContent = t("Each batch checks all eligible callsigns, up to four at a time. Each callsign uses one or two requests.");
+      group.append(intro);
+      field("Mode", "mode", values.sdk?.mode || "fallback");
+      field("Strategy", "strategy", values.sdk?.strategy || "smart");
+      for (const [key, [label, initial, min, max]] of Object.entries(sdkFields))
+        field(label, key, values.sdk?.[key] ?? initial, min, max);
+      group.append(document.createElement("output"));
+      root.append(group);
+      continue;
+    }
     field("Mode", "mode", p.mode);
+    field("Strategy", "strategy", p.strategy || "smart");
+    field("Flight dedup (s)", "window", p.window || 15, 1, 60);
+    field("Area dedup (s)", "areaWindow", p.areaWindow || p.window || 15, 1, 60);
+    field("Min. coverage (%)", "coverage", p.coverage || 60, 1, 100);
+    field("Resample (min)", "resample", p.resample || 10, 1, 60);
+    if (["exchange", "fr24"].includes(id)) {
+      const row = document.createElement("label"), box = document.createElement("input");
+      Object.assign(box, {type:"checkbox", name:`${id}-paidBackup`, checked:!!p.paidBackup});
+      row.append(t("Allow paid coverage checks"), box);
+      group.append(row);
+    }
     field(
       "Base interval (s)",
       id,
@@ -2025,19 +2141,42 @@ function fillPolling(values, rules = {}) {
 function updateUsage() {
   for (const group of $("providerRules").children) {
     const id = group.dataset.id,
-      name = pollProviders[id],
+      name = id === "sdk" ? "FR24 unofficial" : pollProviders[id],
       field = (k) => group.elements.namedItem(`${id}-${k}`);
     const badge = group.querySelector(".providerStatus");
     const status = (id === "opensky" ? lastState.openSky.status : lastState.sources?.[name]) || "Standby";
     badge.textContent = t(status);
     badge.dataset.state = status === "Online" ? "online" :
       ["Disabled", "No API key", "Standby"].includes(status) ? "idle" : "warning";
+    if (id === "sdk") {
+      const mode = field("mode").value;
+      const areas = ["area", "all"].includes(mode);
+      field("delay").parentElement.hidden = mode !== "fallback";
+      field("spacing").parentElement.hidden = mode === "area";
+      field("strategy").parentElement.hidden = field("area").parentElement.hidden = !areas;
+      for (const key of ["areaWindow", "coverage", "resample"])
+        field(key).parentElement.hidden = !areas || field("strategy").value !== "smart";
+      group.querySelector("small").textContent = t(areas
+        ? "Area polling includes followed aircraft. Area interval 0 uses the base interval."
+        : "Each batch checks all eligible callsigns, up to four at a time. Each callsign uses one or two requests.");
+      for (const interval of [field("interval"), field("area")])
+        interval.setCustomValidity(+interval.value > 0 && +interval.value < 10 ? t("Minimum nonzero interval: {0}s", 10) : "");
+      const usage = lastState.usage?.[name];
+      group.querySelector("output").textContent = t("Requests: {0} today · {1} this month", usage?.today ?? 0, usage?.month ?? 0);
+      continue;
+    }
     const mode = field("mode").value,
       base = group.elements.namedItem(id),
       area = field("area");
     const tracking = ["tracking", "all", "fallback"].includes(mode),
       areas = ["area", "all"].includes(mode);
     area.parentElement.hidden = !areas;
+    const smart = field("strategy").value === "smart";
+    field("window").parentElement.hidden = !smart || !tracking;
+    for (const k of ["areaWindow", "coverage", "resample", "paidBackup"]) {
+      if (field(k)) field(k).parentElement.hidden = !smart || !areas ||
+        (["coverage", "resample"].includes(k) && field("paidBackup")?.checked === false);
+    }
     field("delay").parentElement.hidden = mode !== "fallback";
     const min = id === "opensky" ? 24 : 10;
     for (const el of [base, area])
@@ -2056,7 +2195,7 @@ function updateUsage() {
       tracking && n && sec ? Math.ceil(86400 / sec) * (batch ? 1 : n) : 0;
     const boxes =
       areas && sec
-        ? Math.ceil(86400 / areaSec) * (id === "opensky" ? 1 : a)
+        ? Math.ceil(86400 / areaSec) * a
         : 0;
     const enabled = {
       adsb: true,
@@ -2068,7 +2207,7 @@ function updateUsage() {
     }[id];
     const estimate = !enabled
       ? 0
-      : id === "opensky" && sec === areaSec
+      : field("strategy").value === "alternating" && sec === areaSec
         ? Math.max(flights, boxes)
         : flights + boxes;
     const fmt = (x) => x.toLocaleString(locale);
@@ -2099,7 +2238,20 @@ $("pollSettings").onclick = () => {
   if (!lastState) return toast(t("Connection error"));
   fillPolling(lastState.polling, lastState.rules);
   $("pollDialog").showModal();
+  $("pollDialog").scrollTop = 0;
 };
+function openSDKSettings() {
+  if (!lastState) return;
+  if (!$("pollDialog").open) $("pollSettings").click();
+  const input = $("pollForm").elements.namedItem("sdk-interval");
+  input.focus({ preventScroll: true });
+  input.closest("fieldset").scrollIntoView({ block: "center" });
+  if (location.hash === "#polling-sdk") history.replaceState(null, "", location.pathname + location.search);
+}
+$("sdkShortcut").onclick = openSDKSettings;
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#polling-sdk") openSDKSettings();
+});
 $("pollDefaults").onclick = () =>
   fillPolling({
     adsb: lastState.adsbDefault,
@@ -2118,10 +2270,15 @@ $("pollForm").onsubmit = async (e) => {
   for (const [id, name] of Object.entries(pollProviders)) {
     values[id] = Number(form.get(id));
     const rule = { mode: form.get(`${id}-mode`) };
-    for (const k of ["area", "delay", "daily", "monthly"])
+    rule.strategy = form.get(`${id}-strategy`);
+    rule.paidBackup = form.has(`${id}-paidBackup`);
+    for (const k of ["area", "delay", "daily", "monthly", "window", "areaWindow", "coverage", "resample"])
       rule[k] = Number(form.get(`${id}-${k}`));
     values.rules[name] = rule;
   }
+  values.sdk = Object.fromEntries(Object.keys(sdkFields).map(key => [key, Number(form.get(`sdk-${key}`))]));
+  values.sdk.mode = form.get("sdk-mode");
+  values.sdk.strategy = form.get("sdk-strategy");
   values.fr24Areas = Number(
     ["area", "all"].includes(values.rules.Flightradar24.mode),
   );

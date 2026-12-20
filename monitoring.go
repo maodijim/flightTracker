@@ -167,7 +167,7 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 		areas = mergedAreas(c.Areas)
 	}
 	seen := map[string]bool{}
-	fetch := func(path, flight string) {
+	fetch := func(path, flight string, area ...Area) {
 		if _, limited := failure.(*rateLimit); limited || errors.Is(failure, errQuota) {
 			return
 		}
@@ -175,6 +175,9 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 		if err != nil {
 			failure = err
 			return
+		}
+		if len(area) > 0 {
+			recordArea(ctx, area[0], rows)
 		}
 		for _, p := range rows {
 			if flight == "" && len(areas) < len(c.Areas) && !slices.Contains(c.Flights, p.Flight) && !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
@@ -192,13 +195,13 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 			if source.name == fiName {
 				prefix = "v3/"
 			}
-			fetch(fmt.Sprintf("%slat/%.5f/lon/%.5f/dist/%d", prefix, a.Lat, a.Lon, a.Radius), "")
+			fetch(fmt.Sprintf("%slat/%.5f/lon/%.5f/dist/%d", prefix, a.Lat, a.Lon, a.Radius), "", a)
 			if failure != nil {
 				return planes, failure
 			}
 			continue
 		}
-		fetch(fmt.Sprintf("point/%.5f/%.5f/%d", a.Lat, a.Lon, a.Radius), "")
+		fetch(fmt.Sprintf("point/%.5f/%.5f/%d", a.Lat, a.Lon, a.Radius), "", a)
 	}
 	var missing []string
 	for _, f := range c.Flights {

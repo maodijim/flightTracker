@@ -10,6 +10,36 @@ import (
 	"time"
 )
 
+func TestSkyParked(t *testing.T) {
+	now := time.Now()
+	ground, speed := true, 0.0
+	p := Plane{Flight: "ABC1", Hex: "123abc", Ground: &ground, Speed: &speed, At: now}
+	s := &openSky{tracked: map[string]Plane{}}
+	update := func() { s.remember([]string{p.Flight}, map[string]Plane{p.Hex: p}) }
+	update()
+	ids := []string{p.Hex}
+	for _, minutes := range []int{4, 5, 30} {
+		p.At = now.Add(time.Duration(minutes) * time.Minute)
+		update()
+		s.trackingDue(ids, p.At, true)
+		want := map[int]int{4: 0, 5: 5, 30: 10}[minutes]
+		at := p.At.Add(time.Duration(want) * time.Minute)
+		if s.expired(p, at) || !s.trackingDue(ids, at, false) || (want > 0 && s.trackingDue(ids, at.Add(-time.Second), false)) {
+			t.Fatal(minutes)
+		}
+	}
+	s.tracked["ABC2"] = Plane{Hex: "abcdef"}
+	if !s.trackingDue(append(ids, "abcdef"), p.At, false) {
+		t.Fatal("mixed batch delayed")
+	}
+	speed = 3
+	p.At = p.At.Add(time.Second)
+	update()
+	if !s.trackingDue(ids, p.At, false) {
+		t.Fatal("taxi delayed")
+	}
+}
+
 func TestSkyBudget(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	h := http.Header{}
@@ -85,6 +115,28 @@ func TestSkyOAuthAndStates(t *testing.T) {
 	sky.collect(context.Background(), c)
 	if tokens.Load() != 2 || requests.Load() != 3 {
 		t.Fatal(tokens.Load(), requests.Load())
+	}
+}
+
+func TestSkySameCycle(t *testing.T) {
+	var area, track atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("icao24") == "abc123" {
+			track.Add(1)
+		} else {
+			area.Add(1)
+		}
+		fmt.Fprintf(w, `{"time":%d,"states":[]}`, time.Now().Unix())
+	}))
+	defer srv.Close()
+	sky := newOpenSky(skyCredentials{"test", "secret"})
+	sky.token = "test"
+	sky.expires = time.Now().Add(time.Hour)
+	sky.statesURL = srv.URL
+	c := Config{Areas: []Area{{Radius: 20}}, Flights: []string{"CPA100"}}
+	sky.remember(c.Flights, map[string]Plane{"abc123": {Hex: "abc123", Flight: "CPA100", Lat: 30, At: time.Now()}})
+	if _, err := sky.collect(context.Background(), c); err != nil || area.Load() != 1 || track.Load() != 1 {
+		t.Fatal(err, area.Load(), track.Load())
 	}
 }
 

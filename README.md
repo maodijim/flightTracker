@@ -54,10 +54,13 @@ POSTGRES_PASSWORD=replace_with_a_random_password
 AIRPLANES_API_KEY=
 ADSBEXCHANGE_API_KEY=
 FR24_API_TOKEN=
+FR24_FALLBACK=true
 ADSB_LOL_API_KEY=
 OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
+
+`FR24_FALLBACK` defaults to `true`, independently of official FR24 polling. After 120 seconds without a primary fix, the [unofficial SDK](https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go) sends tracked callsigns and matching registrations to FR24. It requests non-estimated positions but cannot independently verify the receiver type. The SDK is intended for personal educational use. Set `FR24_FALLBACK=false` to disable it.
 
 Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange, Flightradar24 and OpenSky independently. Saved credentials override the corresponding environment variables until cleared.
 
@@ -77,7 +80,7 @@ Each adsb.lol and Airplanes.live batch queries each area and each missing tracke
 
 Create an OAuth API client in your [OpenSky account](https://opensky-network.org/my-opensky/account). Enter both credentials under **API key → OpenSky** or use the environment variables above. The server refreshes bearer tokens automatically. OpenSky receives bounding boxes and known ICAO24 addresses for tracked flights outside those areas. It cannot look up a new callsign directly. The original sources handle the immediate lookup.
 
-OpenSky rotates through areas and one grouped address query, allowing at least 24 seconds per credit under normal conditions. Larger boxes cost more. The dashboard shows the states balance from `X-Rate-Limit-Remaining` when available. Low balances slow polling. A 429 or zero balance pauses requests until `X-Rate-Limit-Retry-After-Seconds`, `Retry-After`, or the next UTC day if neither is provided. The cooldown is in memory. See [OpenSky credit rules](https://openskynetwork.github.io/opensky-api/rest.html#api-credits).
+OpenSky runs eligible areas and one grouped address query in the same cycle. The combined credit cost controls pacing. Larger boxes cost more. The dashboard shows the states balance from `X-Rate-Limit-Remaining` when available. Low balances slow polling. A 429 or zero balance pauses requests until `X-Rate-Limit-Retry-After-Seconds`, `Retry-After`, or the next UTC day if neither is provided. The cooldown is in memory. See [OpenSky credit rules](https://openskynetwork.github.io/opensky-api/rest.html#api-credits).
 
 ### Run with an existing PostgreSQL database
 
@@ -94,7 +97,9 @@ The app listens on `127.0.0.1:8080` by default. Set `ADDR` to change the listeni
 
 ### Request budgets
 
-**Polling** supports callsigns and areas, tracking only, areas only, fallback only, or disabled per provider. The base interval schedules tracking; an area interval of 0 follows it. Fallback checks only callsigns without a recent measured position, after 120 seconds by default. The timer starts again on restart or when adding a callsign. OpenSky requires a recently identified aircraft and rotates one query per cycle. Area queries use fewer circles when possible; adsb.lol, adsb.fi and Airplanes.live also combine nearby overlapping circles and filter results locally.
+**Polling** supports callsigns and areas, tracking only, areas only, fallback only, or disabled per provider. The base interval schedules tracking; an area interval of 0 follows it. Fallback checks only callsigns without a recent measured position, after 120 seconds by default. The timer starts again on restart or when adding a callsign. OpenSky tracking requires a known aircraft address. Smart polling shares recent fixes across providers and checks for coverage drops against each area's recent peak. Stationary aircraft on the ground are queried less often.
+
+Click an airport pin to monitor nearby traffic. Focus shows aircraft within 30 NM. Dragging pauses automatic centering until you select the flight again. During signal loss, the orange aircraft follows the projected route at the last measured speed, stopping at the automatic or manual destination without confirming arrival. Without a plausible destination, prediction lasts up to 30 minutes.
 
 Daily and monthly limits (0 = unlimited) count position request attempts, including new callsigns, temporary focus areas and retries. PostgreSQL keeps counters across restarts. Limits reset at UTC day/month boundaries. Estimates assume continuous polling; actual requests depend on coverage, batching, focus, retries, credits and cooldowns. A request can cost multiple provider credits. OAuth token requests and use outside this installation are excluded.
 
