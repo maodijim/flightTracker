@@ -130,6 +130,10 @@ func (s *server) restoreApproaches(ctx context.Context) error {
 	return rows.Err()
 }
 
+func (a approach) confirmedGround() bool {
+	return a.last.Ground != nil && *a.last.Ground
+}
+
 func (a approach) timing(now time.Time, p sdkPolling) (time.Duration, time.Duration) {
 	delay, retry := time.Duration(p.Delay)*time.Second, time.Duration(p.Interval)*time.Second
 	age := now.Sub(a.last.At)

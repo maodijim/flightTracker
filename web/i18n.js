@@ -26,7 +26,6 @@ const zh = {
   "Remaining now: {0}": "当前剩余：{0} 次",
   "Minimum nonzero interval: {0}s": "非零间隔至少为 {0} 秒",
   Standby: "待命",
-  "FR24 SDK settings ↓": "FR24 SDK 兜底设置 ↓",
   "Disabled by server": "服务器已禁用",
   "Error cooldown": "异常冷却中",
   "Base interval (s, 0 = off)": "基础间隔（秒，0 关闭）",

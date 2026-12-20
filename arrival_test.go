@@ -8,11 +8,12 @@ import (
 	fr "github.com/JeanExtreme002/FlightRadarAPI/go/flightradarapi"
 )
 
-func TestStationarySDKRetry(t *testing.T) {
+func TestStationarySDKTrackingRetry(t *testing.T) {
 	now := time.Now()
 	ground, speed := true, 0.0
 	a := classifyApproach(Plane{}, Plane{Flight: "QQE525", Ground: &ground, Speed: &speed, At: now.Add(-7 * time.Hour)})
 	p := intervals{}.sdkSettings()
+	p.Mode = "tracking"
 	p.Interval = 65
 	f := fr24Fallback{tracks: map[string]approach{"QQE525": a}, tried: map[string]time.Time{"QQE525": now}}
 	for _, seconds := range []int{65, 1799, 1800} {
@@ -54,6 +55,33 @@ func TestRecoveryWithoutSDK(t *testing.T) {
 	s.observeFlight(rows[0])
 	if s.fallback.tracks[f].final {
 		t.Fatal("recovery continued after ground report")
+	}
+}
+
+func TestGroundSDKFallback(t *testing.T) {
+	now := time.Now()
+	last := now.Add(-48 * time.Hour)
+	ground := true
+	plane := Plane{At: last, Ground: &ground}
+	for _, mode := range []string{"fallback", "tracking", "all"} {
+		plane.Speed = nil
+		check := func(want bool) {
+			t.Helper()
+			f := fr24Fallback{tracks: map[string]approach{"FDX311": {last: plane}}}
+			p := sdkPolling{Mode: mode, Interval: 65, Delay: 120}
+			batch := f.pick(now, []string{"FDX311"}, map[string]time.Time{"FDX311": last}, p)
+			if (len(batch) > 0) != want {
+				t.Fatalf("mode %s, plane %+v: want scheduled=%v", mode, plane, want)
+			}
+		}
+		ground = true
+		check(mode != "fallback")
+		plane.Speed = new(float64)
+		check(mode != "fallback")
+		*plane.Speed = 5
+		check(mode != "fallback")
+		ground = false
+		check(true)
 	}
 }
 

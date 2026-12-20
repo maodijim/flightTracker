@@ -33,7 +33,7 @@ Install Docker Engine and Compose v2. On macOS, you can use Docker Desktop. From
 ```sh
 cp -n .env.example .env
 # Edit .env to set POSTGRES_PASSWORD and, optionally, AIRPLANES_API_KEY
-docker compose up -d --build --wait
+docker compose up -d --wait
 docker compose ps
 ```
 
@@ -135,13 +135,13 @@ You can also run the workflow manually under **Actions → Container image**. Pu
 
 The application image supports Linux on amd64 and arm64. New GitHub Container Registry (GHCR) packages are usually private. Grant read access in the package settings or run `docker login ghcr.io` with a token that has the `read:packages` scope.
 
-To deploy the published image, set `TRACKER_IMAGE=ghcr.io/maodijim/flighttracker:main` in `.env`. For production, pin a specific release version. Then run:
+Compose defaults to `ghcr.io/maodijim/flighttracker:latest`. For production, set `TRACKER_IMAGE` in `.env` to a specific release image. To pull updates, run:
 
 ```sh
 docker compose up -d --pull always --no-build --wait
 ```
 
-To resume local builds, remove `TRACKER_IMAGE` from `.env` and run `docker compose up -d --build --wait`.
+For local development, run `docker build -t flighttracker:local .` followed by `TRACKER_IMAGE=flighttracker:local docker compose up -d --wait`.
 
 ## Testing
 

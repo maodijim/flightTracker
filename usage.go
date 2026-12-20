@@ -86,7 +86,9 @@ type schedule struct {
 func (s *server) plan(now time.Time, immediate bool) schedule {
 	plan := schedule{now: now, seen: make(map[string]time.Time)}
 	for _, f := range s.config.activeFlights() {
-		plan.seen[f] = s.seen[f]
+		if !s.fallback.tracks[f].confirmedGround() {
+			plan.seen[f] = s.seen[f]
+		}
 	}
 	for i := range providerNames {
 		rule := s.policy(i)

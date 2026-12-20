@@ -305,8 +305,8 @@ function selectedIsLive() {
   );
 }
 const aircraftCache = new Map();
-function aircraftLabel(p, lookup = false) {
-  const hex = p.Hex;
+function aircraftLabel(p, lookup = false, replay = null) {
+  const hex = p.Hex?.toLowerCase();
   let entry = aircraftCache.get(hex);
   if (
     lookup &&
@@ -325,25 +325,28 @@ function aircraftLabel(p, lookup = false) {
       .finally(() => {
         entry.until = Date.now() + (entry.data ? 86400000 : 600000);
         if (
-          entry.data &&
-          (selected?.Hex === hex || playback?.points[0].Hex === hex)
+          selected?.Hex?.toLowerCase() === hex ||
+          playback?.aircraft?.hex === hex
         )
           draw();
       });
   }
-  let a = p.Metadata || entry?.data;
-  if (
-    a &&
-    ((p.Reg && a.registration && p.Reg !== a.registration) ||
-      (p.Model && a.icao_type && p.Model !== a.icao_type))
-  )
-    a = null;
-  const code = p.Model || a?.icao_type;
-  const model = [a?.manufacturer, a?.type].filter(Boolean).join(" ");
+  let reg = p.Reg, code = p.Model, model = "";
+  // Only remember identities encountered while rendering this replay.
+  const previous = hex && replay?.aircraft?.hex === hex ? replay.aircraft : null;
+  for (const a of [p.Metadata, previous, entry?.data]) {
+    if (!a || (a.mode_s && a.mode_s.toLowerCase() !== hex) ||
+        (reg && a.registration && reg !== a.registration) ||
+        (code && a.icao_type && code !== a.icao_type)) continue;
+    reg ||= a.registration;
+    code ||= a.icao_type;
+    model ||= a === previous ? a.name : [a.manufacturer, a.type].filter(Boolean).join(" ");
+  }
+  if (replay) replay.aircraft = { hex, registration: reg, icao_type: code, name: model };
   const label = model ? `${model}${code ? ` (${code})` : ""}` : code;
   return [
-    label || (lookup ? t("Unknown model") : ""),
-    p.Reg || a?.registration || hex,
+    label || (lookup && !(replay && entry?.until === Infinity) ? t("Unknown model") : ""),
+    reg || hex,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1290,7 +1293,7 @@ function renderFrame() {
   playback.marker.setLatLng(position);
   playback.marker.getElement().firstChild.style.transform = `rotate(${p.Track ?? 0}deg)`;
   $("frameInfo").textContent =
-    `${t("History")} · ${nameOf(p)} · ${recordedTime(p.At)}\n${aircraftLabel(p, true)}\n${altitude(p)} · ${p.Speed ?? "—"} kt · ${i + 1}/${playback.points.length}`;
+    `${t("History")} · ${nameOf(p)} · ${recordedTime(p.At)}\n${aircraftLabel(p, true, playback)}\n${altitude(p)} · ${p.Speed ?? "—"} kt · ${i + 1}/${playback.points.length}`;
   $("play").textContent = t(playback.timer ? "Pause" : "Play");
   const bottom = Math.min(map.getSize().y / 2, $("playback").offsetHeight + 48);
   map.panInside(position, {
@@ -2279,7 +2282,6 @@ function openSDKSettings() {
   input.closest("fieldset").scrollIntoView({ block: "center" });
   if (location.hash === "#polling-sdk") history.replaceState(null, "", location.pathname + location.search);
 }
-$("sdkShortcut").onclick = openSDKSettings;
 window.addEventListener("hashchange", () => {
   if (location.hash === "#polling-sdk") openSDKSettings();
 });

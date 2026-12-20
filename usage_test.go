@@ -10,6 +10,22 @@ import (
 	"time"
 )
 
+func TestGroundFallbackSchedule(t *testing.T) {
+	now := time.Now()
+	ground := true
+	s := server{config: Config{Flights: []string{"PARKED", "LOST"}}, polling: intervals{ADSB: 90},
+		rules: policies{"adsb.lol": {Mode: "fallback", Delay: 120}},
+		seen:  map[string]time.Time{"PARKED": now.Add(-time.Hour), "LOST": now.Add(-time.Hour)}}
+	s.fallback.tracks = map[string]approach{"PARKED": {last: Plane{Ground: &ground}}}
+	s.dueSources(now, false)
+	plan := s.plan(now, false)
+	for _, flights := range [][]string{plan.flights[0], plan.query(0, s.config).Flights} {
+		if len(flights) != 1 || flights[0] != "LOST" {
+			t.Fatal(flights)
+		}
+	}
+}
+
 func TestRulesSchedule(t *testing.T) {
 	now := time.Now()
 	c := Config{Flights: []string{"NEW", "OLD"}, Areas: []Area{{Radius: 20}}}

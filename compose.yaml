@@ -15,8 +15,7 @@ services:
       retries: 30
     restart: unless-stopped
   tracker:
-    image: ${TRACKER_IMAGE:-flighttracker:local}
-    build: .
+    image: ${TRACKER_IMAGE:-ghcr.io/maodijim/flighttracker:latest}
     depends_on:
       db:
         condition: service_healthy

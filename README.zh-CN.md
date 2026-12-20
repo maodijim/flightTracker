@@ -33,7 +33,7 @@ FlightTracker 使用 Go 1.27、PostgreSQL、PostGIS 和 Leaflet。前端资源�
 ```sh
 cp -n .env.example .env
 # 编辑 .env，设置 POSTGRES_PASSWORD，可选填 AIRPLANES_API_KEY
-docker compose up -d --build --wait
+docker compose up -d --wait
 docker compose ps
 ```
 
@@ -133,13 +133,13 @@ go run .
 
 应用镜像支持 Linux amd64 和 arm64。首次发布到 GitHub Container Registry（GHCR）的包通常为私有。请在包设置中授予读取权限，或使用具有 `read:packages` 权限的令牌执行 `docker login ghcr.io`。
 
-部署已发布的镜像时，在 `.env` 中设置 `TRACKER_IMAGE=ghcr.io/maodijim/flighttracker:main`。生产环境建议指定固定的发布版本。然后执行：
+Compose 默认使用 `ghcr.io/maodijim/flighttracker:latest`。生产环境建议在 `.env` 中用 `TRACKER_IMAGE` 指定固定版本的镜像。拉取更新时执行：
 
 ```sh
 docker compose up -d --pull always --no-build --wait
 ```
 
-如需恢复本地构建，请从 `.env` 中移除 `TRACKER_IMAGE`，然后执行 `docker compose up -d --build --wait`。
+本地开发时，先执行 `docker build -t flighttracker:local .`，再执行 `TRACKER_IMAGE=flighttracker:local docker compose up -d --wait`。
 
 ## 测试
 

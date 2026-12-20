@@ -108,7 +108,7 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 			for _, f := range active {
 				a := s.fallback.tracks[f]
 				delay, retry := a.timing(now, policy)
-				if rule.Mode == "fallback" && (s.seen[f].IsZero() || now.Sub(s.seen[f]) < delay) {
+				if rule.Mode == "fallback" && (a.confirmedGround() || s.seen[f].IsZero() || now.Sub(s.seen[f]) < delay) {
 					continue
 				}
 				if bit == skySource {

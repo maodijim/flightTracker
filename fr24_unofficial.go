@@ -153,7 +153,11 @@ func (f *fr24Fallback) pick(now time.Time, flights []string, seen map[string]tim
 	}
 	var batch map[string]time.Time
 	for _, key := range flights {
-		delay, retry := f.tracks[key].timing(now, p)
+		a := f.tracks[key]
+		if p.Mode == "fallback" && a.confirmedGround() {
+			continue
+		}
+		delay, retry := a.timing(now, p)
 		if at := seen[key]; !at.IsZero() && (p.Mode == "tracking" || p.Mode == "all" || now.Sub(at) >= delay) && now.Sub(f.tried[key]) >= retry {
 			f.tried[key] = now
 			f.started = now
@@ -187,7 +191,11 @@ func (s *server) fallbackCurrent(flight string, last time.Time) bool {
 	defer s.mu.RUnlock()
 	p := s.polling.sdkSettings()
 	at, tracked := s.seen[flight]
-	delay, _ := s.fallback.tracks[flight].timing(time.Now(), p)
+	a := s.fallback.tracks[flight]
+	if p.Mode == "fallback" && a.confirmedGround() {
+		return false
+	}
+	delay, _ := a.timing(time.Now(), p)
 	return tracked && p.Interval != 0 && (p.Mode == "all" || p.Mode == "tracking" || p.Mode == "fallback" && at.Equal(last) && time.Since(at) >= delay)
 }
 
