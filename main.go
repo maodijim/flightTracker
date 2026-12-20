@@ -29,6 +29,8 @@ type server struct {
 	polling     intervals
 	busy        sourceMask
 	lastStart   [6]time.Time
+	approachDue [6]map[string]time.Time
+	dueFlights  [6][]string
 	areaStart   [6]time.Time
 	rules       policies
 	seen        map[string]time.Time
@@ -109,8 +111,11 @@ func main() {
 		}
 	}
 	s.seen = map[string]time.Time{}
-	for _, f := range s.config.Flights {
+	for _, f := range s.config.activeFlights() {
 		s.seen[f] = time.Now()
+	}
+	if err := s.restoreApproaches(ctx); err != nil {
+		log.Print("restore approaches: ", err)
 	}
 	go s.airportUpdates()
 	go s.collect()
@@ -190,6 +195,7 @@ func (s *server) sample(now time.Time) {
 		return
 	}
 	c, sky := s.config.resolved(), s.sky
+	c.Flights = c.activeFlights()
 	targets := s.focusTargets(now)
 	plan := s.plan(now, false)
 	go func() {
@@ -249,7 +255,9 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 	if ready&skySource != 0 && sky != nil {
 		count++
 		go func() {
-			rows, err := s.smart.run(ctx, plan.rules[2], plan.query(2, c), sky.collect)
+			rows, err := s.smart.run(ctx, plan.rules[2], plan.query(2, c), func(ctx context.Context, q Config) ([]Plane, error) {
+				return s.collectTracking(ctx, q, plan.rules[2], sky.collect)
+			})
 			ch <- result{"OpenSky", rows, err}
 		}()
 	}
@@ -268,7 +276,11 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 		}
 		count++
 		go func() {
-			planes, err := s.smart.run(ctx, plan.rules[i], query, func(ctx context.Context, q Config) ([]Plane, error) { return source.collect(ctx, q, &s.pacers[i]) })
+			planes, err := s.smart.run(ctx, plan.rules[i], query, func(ctx context.Context, q Config) ([]Plane, error) {
+				return s.collectTracking(ctx, q, plan.rules[i], func(ctx context.Context, request Config) ([]Plane, error) {
+					return source.collect(ctx, request, &s.pacers[i])
+				})
+			})
 			ch <- result{source.name, planes, err}
 		}()
 	}
@@ -306,9 +318,7 @@ func (s *server) collectOnce(ctx context.Context, c Config, key string, sky *ope
 	batch := make([]Plane, 0, len(all))
 	s.mu.Lock()
 	for _, p := range all {
-		if at, ok := s.seen[p.Flight]; ok && p.At.After(at) {
-			s.seen[p.Flight] = p.At
-		}
+		s.observeFlight(p)
 	}
 	s.mu.Unlock()
 	if sky != nil {
@@ -392,9 +402,15 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 	if s.seen == nil {
 		s.seen = map[string]time.Time{}
 	}
+	active := c.activeFlights()
 	for f := range s.seen {
-		if !slices.Contains(c.Flights, f) {
+		if !slices.Contains(active, f) {
 			delete(s.seen, f)
+			delete(s.fallback.tracks, f)
+			delete(s.fallback.tried, f)
+			for _, due := range s.approachDue {
+				delete(due, f)
+			}
 		}
 	}
 	for _, f := range added {
@@ -493,6 +509,19 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	sdk := poll.sdkSettings()
 	poll.SDK = &sdk
 	sdkStatus := s.fallback.status(sdk, time.Now())
+	arrivals := map[string]string{}
+	recovering := !sdk.Fixed && (sdk.Mode == "tracking" || sdk.Mode == "all" || sdk.Mode == "fallback") && sdk.Interval > 0 && !sdkBlocked()
+	for i, seconds := range s.polling.trackingIntervals() {
+		mode := s.policy(i).Mode
+		if !sdk.Fixed && seconds > 0 && mode != "area" && mode != "disabled" {
+			recovering = true
+		}
+	}
+	for flight, track := range s.fallback.tracks {
+		if label := track.status(time.Now(), recovering); label != "" {
+			arrivals[flight] = label
+		}
+	}
 	rules := policies{}
 	for i, n := range providerNames {
 		rules[n] = s.policy(i)
@@ -506,7 +535,7 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	}
 	c, status, at := s.config.resolved(), s.status, s.updated
 	focus := s.focused[r.URL.Query().Get("tab")]
-	if !time.Now().Before(focus.Until) || !slices.Contains(c.Flights, focus.Flight) {
+	if !time.Now().Before(focus.Until) || !slices.Contains(c.activeFlights(), focus.Flight) {
 		focus = focusLease{}
 	}
 	s.mu.RUnlock()
@@ -591,7 +620,7 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	reply(w, map[string]any{"usage": counts, "rules": rules, "areaCount": len(compactAreas(c.Areas)), "fr24Saved": frSaved, "fr24Env": frEnv, "exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
+	reply(w, map[string]any{"arrivals": arrivals, "usage": counts, "rules": rules, "areaCount": len(compactAreas(c.Areas)), "fr24Saved": frSaved, "fr24Env": frEnv, "exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
 }
 
 func (s *server) recordings(w http.ResponseWriter, r *http.Request) {

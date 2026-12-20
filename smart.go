@@ -19,6 +19,19 @@ type smartCache struct {
 }
 type areaKey struct{}
 
+// Caller holds s.mu. A zero window still respects stationary aircraft backoff.
+func (s *smartCache) dueFlights(now time.Time, flights []string, window time.Duration) []string {
+	var due []string
+	for _, f := range flights {
+		h := s.flights[f]
+		delay := (skyStop{since: h.since}).interval(h.fix)
+		if now.Sub(h.at) >= max(delay, window) {
+			due = append(due, f)
+		}
+	}
+	return due
+}
+
 var errSkipped = errors.New("no polling targets due")
 
 func (s *smartCache) conflict(keys []any) chan struct{} {
@@ -81,15 +94,10 @@ func (s *smartCache) run(ctx context.Context, r sourcePolicy, c Config, fetch fu
 		}
 	}
 	q := Config{Revision: c.Revision}
-	for _, f := range c.Flights {
-		h := s.flights[f]
-		delay := (skyStop{since: h.since}).interval(h.fix)
-		if smart {
-			delay = max(delay, window)
-		}
-		if now.Sub(h.at) >= delay {
-			q.Flights = append(q.Flights, f)
-		}
+	if smart {
+		q.Flights = s.dueFlights(now, c.Flights, window)
+	} else {
+		q.Flights = s.dueFlights(now, c.Flights, 0)
 	}
 	for _, a := range c.Areas {
 		a.Airport = ""

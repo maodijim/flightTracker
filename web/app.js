@@ -121,6 +121,11 @@ map.on("dragstart", pauseCamera);
 map.getContainer().addEventListener("keydown", (e) => {
   if (e.key.startsWith("Arrow")) pauseCamera();
 });
+function arrivalLabel(p) {
+  const last = lastState?.lastKnown?.[p.Flight];
+  const state = lastState?.arrivals?.[p.Flight];
+  return !playback && state && last?.Hex === p.Hex && last.At === p.At ? t(state) : "";
+}
 function drawPrediction() {
   const previous = estimate;
   predictedLayer.clearLayers();
@@ -257,7 +262,7 @@ let focusKey = "",
   focusQueue = Promise.resolve();
 function focusedPlane() {
   if (playback) return null;
-  if (!selected || !config?.Flights.includes(selected.Flight)) return null;
+  if (!selected || !config?.Flights.includes(selected.Flight) || config.Paused?.includes(selected.Flight)) return null;
   return planes.find(
     (p) =>
       p.Hex === selected.Hex &&
@@ -393,7 +398,7 @@ function draw() {
             : "#5ce9ff";
     const icon = aircraftIcon(color, p.Track);
     const label = stale
-      ? `${t("Last seen")} ${recordedTime(p.At)}`
+      ? [arrivalLabel(p), `${t("Last seen")} ${recordedTime(p.At)}`].filter(Boolean).join(" · ")
       : altitude(p);
     L.marker(coords(p), {
       icon,
@@ -448,6 +453,7 @@ function draw() {
       `${aircraftLabel(p, true)}\n${t("Altitude")} ${altitude(p)} · ${p.Speed ?? "—"} kt\n${t("Heading")} ${p.Track ?? "—"}°\n${p.Source}\n${missing ? t("Last seen") + " " + recordedTime(p.At) + "\n" + p.Lat.toFixed(4) + ", " + p.Lon.toFixed(4) : t("Updated") + " " + time(p.At)}`;
     $("follow").hidden = !p.Flight || config.Flights.includes(p.Flight);
     if (missing) $("detail").prepend(t("Last measured values") + "\n");
+    if (missing && arrivalLabel(p)) $("detail").prepend(arrivalLabel(p) + "\n");
   }
 }
 let routeFlight,
@@ -1511,7 +1517,7 @@ function alertEvents() {
     if (lastID == null || e.ID <= lastID || !notify) continue;
     if (
       config.Flights.length
-        ? !config.Flights.includes(p.Flight)
+        ? !config.Flights.includes(p.Flight) || config.Paused?.includes(p.Flight)
         : !config.Areas.some(
             (a) => map.distance(coords(p), coords(a)) <= a.Radius * 1852,
           )
@@ -1533,7 +1539,7 @@ async function refresh() {
     const c = data.config;
     const changed = JSON.stringify(config?.Areas) !== JSON.stringify(c.Areas);
     if (!config && c.Flights.length === 1) following = c.Flights[0];
-    if (following && !c.Flights.includes(following)) {
+    if (following && (!c.Flights.includes(following) || c.Paused?.includes(following))) {
       following = "";
       selected = null;
     }
@@ -1681,19 +1687,39 @@ function renderMonitors(data) {
   $("watch").hidden = !config.Flights.length;
   $("watch").replaceChildren(
     ...config.Flights.map((f) => {
+      const paused = config.Paused ?? [];
+      const inactive = paused.includes(f);
+      const remaining = paused.filter((v) => v !== f);
+      const action = t(inactive ? "Resume" : "Pause");
       const found = planes.some((p) => p.Flight === f);
       const last = data.lastKnown?.[f];
+      const transition = data.events.find((e) => e.Plane.Flight === f && e.Plane.Hex === last?.Hex);
+      const landed = transition?.Kind === "降落" && Date.parse(transition.Plane.At) >= Date.parse(last.At) - 30 * 60000 &&
+        (last.Ground === true || Date.parse(transition.Plane.At) >= Date.parse(last.At));
+      let label = found ? t("Tracking") : t("Waiting for signal");
+      if (!found && last) {
+        const state = data.arrivals?.[f] || (last.Ground ? "Last seen" : "Signal lost");
+        label = `${t(state)} · ${recordedTime(last.At)}`;
+      }
+      if (landed) label = `${t("Landed")} · ${recordedTime(transition.Plane.At)}`;
+      if (inactive) label = t("Paused");
       const focus = button(
-        `◎ ${f} · ${found ? t("Tracking") : last ? t("Last seen") + " " + recordedTime(last.At) : t("Waiting for signal")}`,
+        `◎ ${f} · ${label}`,
         () => focusFlight(f),
         `${t("Center map on tracked aircraft")} ${f}`,
       );
+      focus.disabled = inactive;
       focus.classList.toggle("active", !cameraPaused && following === f);
       return row(
         focus,
         button(
+          action,
+          () => save({ Paused: inactive ? remaining : [...paused, f] }),
+          `${action} ${f}`,
+        ),
+        button(
           t("Stop"),
-          () => save({ Flights: config.Flights.filter((v) => v !== f) }),
+          () => save({ Flights: config.Flights.filter((v) => v !== f), Paused: remaining }),
           `${t("Stop")} ${f}`,
         ),
       );
@@ -1859,7 +1885,7 @@ function focusFlight(flight) {
     if (last) {
       choose(last, true);
       return toast(
-        t("Last known position. Following resumes when the signal returns."),
+        arrivalLabel(last) || t("Last known position. Following resumes when the signal returns."),
       );
     }
     choose(null);
@@ -2036,6 +2062,9 @@ const providerSites = {
   fr24: "https://www.flightradar24.com/",
 };
 const sdkFields = {
+  window: ["Flight dedup (s)", 15, 1, 60],
+  daily: ["Daily limit", 0, 0, 100000000],
+  monthly: ["Monthly limit", 0, 0, 100000000],
   interval: ["Base interval (s, 0 = off)", 60, 0, 3600],
   area: ["Area interval (s)", 0, 0, 3600],
   areaWindow: ["Area dedup (s)", 15, 1, 60],
@@ -2047,6 +2076,7 @@ const sdkFields = {
   timeout: ["Lookup timeout (s)", 10, 1, 60],
 };
 function fillPolling(values, rules = {}) {
+  $("adaptive").checked = !values.sdk?.fixed;
   const root = $("providerRules");
   root.replaceChildren();
   for (const [id, name] of Object.entries({...pollProviders, sdk: "FR24 unofficial (SDK)"})) {
@@ -2078,7 +2108,7 @@ function fillPolling(values, rules = {}) {
       if (key === "strategy") {
         el.add(new Option(t("Smart"), "smart"));
         el.add(new Option(t("Standard"), "standard"));
-        if (id !== "opensky" && id !== "sdk") el.add(new Option(t("Alternating"), "alternating"));
+        if (id !== "opensky") el.add(new Option(t("Alternating"), "alternating"));
       } else if (key === "mode") {
         for (const [mode, title] of Object.entries({
           all: "Callsigns and areas",
@@ -2153,7 +2183,8 @@ function updateUsage() {
       const areas = ["area", "all"].includes(mode);
       field("delay").parentElement.hidden = mode !== "fallback";
       field("spacing").parentElement.hidden = mode === "area";
-      field("strategy").parentElement.hidden = field("area").parentElement.hidden = !areas;
+      field("area").parentElement.hidden = !areas;
+      field("window").parentElement.hidden = mode === "area" || field("strategy").value !== "smart";
       for (const key of ["areaWindow", "coverage", "resample"])
         field(key).parentElement.hidden = !areas || field("strategy").value !== "smart";
       group.querySelector("small").textContent = t(areas
@@ -2278,6 +2309,7 @@ $("pollForm").onsubmit = async (e) => {
   }
   values.sdk = Object.fromEntries(Object.keys(sdkFields).map(key => [key, Number(form.get(`sdk-${key}`))]));
   values.sdk.mode = form.get("sdk-mode");
+  values.sdk.fixed = !form.has("adaptive");
   values.sdk.strategy = form.get("sdk-strategy");
   values.fr24Areas = Number(
     ["area", "all"].includes(values.rules.Flightradar24.mode),

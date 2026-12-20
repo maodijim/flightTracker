@@ -25,6 +25,7 @@ var airportCSV string
 type station struct {
 	IATA, ICAO, Name string
 	Lat, Lon         float64
+	Elevation        float64
 }
 
 type airportIndex map[string]*station
@@ -68,7 +69,7 @@ func mapAirports(w http.ResponseWriter, r *http.Request) {
 func loadStations(data string) (airportIndex, error) {
 	index := make(airportIndex)
 	r := csv.NewReader(strings.NewReader(data))
-	r.FieldsPerRecord = 5
+	r.FieldsPerRecord = -1 // Bundled and older snapshots lack elevation.
 	for {
 		row, err := r.Read()
 		if err == io.EOF {
@@ -76,6 +77,9 @@ func loadStations(data string) (airportIndex, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if len(row) != 5 && len(row) != 6 {
+			return nil, fmt.Errorf("invalid airport row")
 		}
 		lat, err := strconv.ParseFloat(row[3], 64)
 		if err != nil {
@@ -88,7 +92,12 @@ func loadStations(data string) (airportIndex, error) {
 		if !(math.Abs(lat) <= 85 && math.Abs(lon) <= 180) || row[2] == "" {
 			return nil, fmt.Errorf("invalid airport %q", row[2])
 		}
-		a := &station{row[0], row[1], row[2], lat, lon}
+		a := &station{IATA: row[0], ICAO: row[1], Name: row[2], Lat: lat, Lon: lon}
+		if len(row) == 6 {
+			if ft, err := strconv.ParseFloat(row[5], 64); err == nil && ft >= -1500 && ft <= 20000 {
+				a.Elevation = ft
+			}
+		}
 		for _, code := range row[:2] {
 			if code != "" {
 				index[code] = a
@@ -117,6 +126,7 @@ func compactAirports(body io.Reader) (string, error) {
 			return "", fmt.Errorf("missing airport column %s", key)
 		}
 	}
+	elevation := slices.Index(header, "elevation_ft")
 	iata := regexp.MustCompile(`^[A-Z]{3}$`)
 	icao := regexp.MustCompile(`^[A-Z]{4}$`)
 	var buf strings.Builder
@@ -145,7 +155,11 @@ func compactAirports(body io.Reader) (string, error) {
 		if math.Abs(n) > 85 {
 			continue
 		}
-		if err = w.Write([]string{i, c, row[cols["name"]], lat, row[cols["longitude_deg"]]}); err != nil {
+		fields := []string{i, c, row[cols["name"]], lat, row[cols["longitude_deg"]]}
+		if elevation >= 0 {
+			fields = append(fields, row[elevation])
+		}
+		if err = w.Write(fields); err != nil {
 			return "", err
 		}
 	}

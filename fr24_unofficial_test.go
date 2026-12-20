@@ -8,6 +8,23 @@ import (
 	"time"
 )
 
+func TestSDKParkedBackoff(t *testing.T) {
+	fix := time.Now()
+	p := intervals{}.sdkSettings()
+	p.Delay = 120
+	for parked, wait := range map[int]int{0: 2, 5: 5, 30: 10} {
+		s := &server{config: Config{Flights: []string{"ABC1"}}, seen: map[string]time.Time{"ABC1": fix}}
+		s.smart.flights = map[string]targetHit{"ABC1": {at: fix, fix: fix, since: fix.Add(-time.Duration(parked) * time.Minute)}}
+		due := fix.Add(time.Duration(wait) * time.Minute)
+		if len(s.pickSDKFlights(due.Add(-time.Second), p)) != 0 || !s.fallback.started.IsZero() {
+			t.Fatalf("scheduled early after %d minutes parked", parked)
+		}
+		if len(s.pickSDKFlights(due, p)) != 1 {
+			t.Fatalf("missed lookup after %d minutes parked", parked)
+		}
+	}
+}
+
 func TestSDKModes(t *testing.T) {
 	now := time.Now()
 	p := intervals{}.sdkSettings()
@@ -86,6 +103,13 @@ func TestFallbackPlane(t *testing.T) {
 	a := &fr.Flight{Entity: fr.Entity{Latitude: &lat, Longitude: &lon}, Time: &stamp, ICAO24Bit: "781EF0", Registration: "B-919A", Callsign: "CES2143"}
 	if p := fallbackPlane(a, "CES2143", "B-919A", now); p.Hex != "781ef0" || p.Ground != nil {
 		t.Fatal(p)
+	}
+	for _, flag := range []float64{0, 1, 2} {
+		a.OnGround = &flag
+		p := fallbackPlane(a, "CES2143", "B-919A", now)
+		if flag == 2 && p.Ground != nil || flag != 2 && (p.Ground == nil || *p.Ground != (flag == 1)) {
+			t.Fatalf("incorrect ground state for %v", flag)
+		}
 	}
 	if fallbackPlane(a, "CES214", "B-919A", now).Hex != "" || fallbackPlane(a, "CES2143", "B-919A", now.Add(61*time.Second)).Hex != "" {
 		t.Fatal("accepted partial match or stale fix")

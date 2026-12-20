@@ -32,7 +32,7 @@ func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.Flight != "" {
-		if !slices.Contains(s.config.Flights, input.Flight) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 {
+		if !slices.Contains(s.config.activeFlights(), input.Flight) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 {
 			http.Error(w, "Invalid focus", 400)
 			return
 		}
@@ -47,7 +47,7 @@ func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 func (s *server) focusTargets(now time.Time) map[string]string {
 	targets := map[string]string{}
 	for _, f := range s.focused {
-		if now.Before(f.Until) && slices.Contains(s.config.Flights, f.Flight) {
+		if now.Before(f.Until) && slices.Contains(s.config.activeFlights(), f.Flight) {
 			targets[f.Flight] = f.Hex
 		}
 	}

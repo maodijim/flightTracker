@@ -60,7 +60,9 @@ OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-`FR24_FALLBACK` 默认开启，独立于官方 FR24 采集开关。常规数据源连续 120 秒未更新位置时，[非官方 SDK](https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go) 会向 FR24 发送跟踪呼号和匹配到的注册号。请求排除估算位置，但无法逐条核实接收来源。SDK 仅供个人教育用途，设置 `FR24_FALLBACK=false` 可关闭。
+`FR24_FALLBACK` 默认开启，独立于官方 FR24 采集开关。默认连续 120 秒未更新位置时，[非官方 SDK](https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go) 会向 FR24 发送跟踪呼号和匹配到的注册号。请求排除估算位置，但无法逐条核实接收来源。SDK 仅供个人教育用途，设置 `FR24_FALLBACK=false` 可关闭。
+
+「自适应追踪与降落确认」默认适用于所有正在追踪的呼号，即使关闭补查或非官方 SDK 也生效。最后进近时可每 15 秒检查一次，失联后 30 分钟内可在机场周边 16 海里内匹配同一 ICAO 地址。付费区域检查需单独授权。配额、去重及冷却仍生效。失联 10 分钟后，追踪列表可能显示「可能已降落」，该推测不会生成降落事件或通知。可在采集频率设置中关闭自适应追踪。
 
 点击「API 密钥」管理 adsb.lol、Airplanes.live、ADS-B Exchange、Flightradar24 和 OpenSky 凭据。仪表盘保存的凭据优先，清除后改用环境变量。
 

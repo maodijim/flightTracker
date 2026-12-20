@@ -61,6 +61,8 @@ func (s *server) runSDKAreas(c Config, targets map[string]string, p sdkPolling) 
 		s.writeMu.Unlock()
 		if writeErr != nil {
 			err = writeErr
+		} else {
+			s.rememberSDK(rows)
 		}
 	}
 	s.mu.Lock()

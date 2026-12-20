@@ -19,6 +19,7 @@ type Area struct {
 type Config struct {
 	Areas    []Area
 	Flights  []string
+	Paused   []string `json:",omitempty"`
 	Revision uint64
 }
 
@@ -87,13 +88,28 @@ func (c *Config) validate() error {
 		}
 		c.Flights[i] = v
 	}
+	for i, f := range c.Paused {
+		if !slices.Contains(c.Flights, f) || slices.Contains(c.Paused[:i], f) {
+			return errors.New("请检查坐标、范围和呼号")
+		}
+	}
 	return nil
+}
+
+func (c Config) activeFlights() []string {
+	if len(c.Paused) == 0 {
+		return c.Flights
+	}
+	return slices.DeleteFunc(slices.Clone(c.Flights), func(f string) bool {
+		return slices.Contains(c.Paused, f)
+	})
 }
 
 func newFlights(before, after Config) []string {
 	var added []string
-	for _, flight := range after.Flights {
-		if !slices.Contains(before.Flights, flight) {
+	previous := before.activeFlights()
+	for _, flight := range after.activeFlights() {
+		if !slices.Contains(previous, flight) {
 			added = append(added, flight)
 		}
 	}

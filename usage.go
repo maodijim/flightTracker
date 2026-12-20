@@ -76,6 +76,7 @@ func (s *server) policy(i int) (rule sourcePolicy) {
 }
 
 type schedule struct {
+	flights         [6][]string
 	tracking, areas sourceMask
 	rules           [6]sourcePolicy
 	seen            map[string]time.Time
@@ -84,7 +85,7 @@ type schedule struct {
 
 func (s *server) plan(now time.Time, immediate bool) schedule {
 	plan := schedule{now: now, seen: make(map[string]time.Time)}
-	for _, f := range s.config.Flights {
+	for _, f := range s.config.activeFlights() {
 		plan.seen[f] = s.seen[f]
 	}
 	for i := range providerNames {
@@ -94,7 +95,7 @@ func (s *server) plan(now time.Time, immediate bool) schedule {
 			continue
 		}
 		bit := sourceMask(1 << i)
-		if rule.Mode != "area" && (immediate && rule.Mode != "fallback" || !immediate && s.lastStart[i].Equal(now)) {
+		if rule.Mode != "area" && (immediate && rule.Mode != "fallback" || !immediate && (s.lastStart[i].Equal(now) || len(s.dueFlights[i]) > 0)) {
 			plan.tracking |= bit
 		}
 		if !immediate && s.areaStart[i].Equal(now) {
@@ -108,6 +109,15 @@ func (s *server) plan(now time.Time, immediate bool) schedule {
 			}
 			s.nextTrack ^= bit
 		}
+		if !immediate && plan.tracking&bit != 0 && len(s.dueFlights[i]) > 0 {
+			plan.flights[i] = s.dueFlights[i]
+			if s.approachDue[i] == nil {
+				s.approachDue[i] = make(map[string]time.Time)
+			}
+			for _, flight := range plan.flights[i] {
+				s.approachDue[i][flight] = now
+			}
+		}
 	}
 	return plan
 }
@@ -117,6 +127,8 @@ func (p schedule) query(i int, c Config) Config {
 	}
 	if p.tracking&(1<<i) == 0 {
 		c.Flights = nil
+	} else if p.flights[i] != nil {
+		c.Flights = p.flights[i]
 	} else if r := p.rules[i]; r.Mode == "fallback" {
 		var missing []string
 		for _, f := range c.Flights {
@@ -203,6 +215,10 @@ func reserve(ctx context.Context, name string) error {
 	}
 	s.mu.RLock()
 	p := s.rules[name]
+	if name == sdkName {
+		sdk := s.polling.sdkSettings()
+		p.Mode, p.Daily, p.Monthly = sdk.Mode, sdk.Daily, sdk.Monthly
+	}
 	s.mu.RUnlock()
 	if p.Mode == "disabled" {
 		return errQuota

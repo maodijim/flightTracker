@@ -60,7 +60,9 @@ OPENSKY_CLIENT_ID=
 OPENSKY_CLIENT_SECRET=
 ```
 
-`FR24_FALLBACK` defaults to `true`, independently of official FR24 polling. After 120 seconds without a primary fix, the [unofficial SDK](https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go) sends tracked callsigns and matching registrations to FR24. It requests non-estimated positions but cannot independently verify the receiver type. The SDK is intended for personal educational use. Set `FR24_FALLBACK=false` to disable it.
+`FR24_FALLBACK` defaults to `true`, independently of official FR24 polling. The [unofficial SDK](https://github.com/JeanExtreme002/FlightRadarAPI/tree/main/go) defaults to fallback after 120 seconds without a fix. It sends tracked callsigns and matching registrations to FR24. Fresh SDK positions reset the shared fallback timer. The SDK requests non-estimated positions but cannot independently verify the receiver type. Reported ground status enables local predictions, ground events and parked-aircraft backoff. Polling settings include daily and monthly limits. The SDK is intended for personal educational use. Set `FR24_FALLBACK=false` to disable it.
+
+**Adaptive tracking and landing recovery** applies to all active callsigns, even with fallback or the unofficial SDK disabled. Enabled tracking providers can check more often during descent and approach, as often as every 15 seconds on final. Up to 30 minutes after a final approach report, providers can search a 16 NM airport area for the same ICAO address. Paid area checks require permission. Provider limits, deduplication and cooldowns still apply. The watchlist may show **Likely landed** after 10 minutes of signal loss. This estimate creates no landing event or notification. Disable adaptive tracking in Polling to use fixed timing.
 
 Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange, Flightradar24 and OpenSky independently. Saved credentials override the corresponding environment variables until cleared.
 

@@ -65,10 +65,16 @@ const (
 	fr24Source
 )
 
+func (p intervals) trackingIntervals() [6]int {
+	return [6]int{p.ADSB, p.Airplanes, p.OpenSky, p.Exchange, p.Fi, p.FR24}
+}
+
 // Called under s.mu. Measure intervals between starts, excluding ad hoc lookups.
 func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 	var ready sourceMask
-	for i, seconds := range []int{s.polling.ADSB, s.polling.Airplanes, s.polling.OpenSky, s.polling.Exchange, s.polling.Fi, s.polling.FR24} {
+	active := s.config.activeFlights()
+	for i, seconds := range s.polling.trackingIntervals() {
+		s.dueFlights[i] = nil
 		if seconds == 0 {
 			continue
 		}
@@ -96,18 +102,34 @@ func (s *server) dueSources(now time.Time, airplanesEnabled bool) sourceMask {
 		if area == 0 {
 			area = seconds
 		}
-		track := rule.Mode != "area" && (len(s.config.Flights) > 0 || len(s.config.Areas) == 0)
-		if rule.Mode == "fallback" {
-			track = false
-			for _, f := range s.config.Flights {
-				if seen := s.seen[f]; !seen.IsZero() && now.Sub(seen) >= time.Duration(rule.Delay)*time.Second {
-					track = true
-					break
+		baseDue := now.Sub(s.lastStart[i]) >= time.Duration(seconds)*time.Second
+		if rule.Mode != "area" {
+			policy := sdkPolling{Mode: rule.Mode, Delay: rule.Delay, Interval: seconds, Fixed: s.polling.sdkSettings().Fixed}
+			for _, f := range active {
+				a := s.fallback.tracks[f]
+				delay, retry := a.timing(now, policy)
+				if rule.Mode == "fallback" && (s.seen[f].IsZero() || now.Sub(s.seen[f]) < delay) {
+					continue
+				}
+				if bit == skySource {
+					retry = max(retry, 24*time.Second)
+				}
+				if bit == adsbSource && s.effectiveADSBKey() == "" {
+					retry = max(retry, time.Duration(seconds)*time.Second)
+				}
+				last := s.approachDue[i][f]
+				if last.IsZero() {
+					last = s.lastStart[i]
+				}
+				if now.Sub(last) >= retry {
+					s.dueFlights[i] = append(s.dueFlights[i], f)
 				}
 			}
 		}
-		if track && now.Sub(s.lastStart[i]) >= time.Duration(seconds)*time.Second {
-			s.lastStart[i] = now
+		if len(s.dueFlights[i]) > 0 || baseDue && rule.Mode != "area" && rule.Mode != "fallback" && len(s.config.Areas)+len(s.config.Flights) == 0 {
+			if baseDue {
+				s.lastStart[i] = now
+			}
 			ready |= bit
 		}
 		if (rule.Mode == "all" || rule.Mode == "area") && now.Sub(s.areaStart[i]) >= time.Duration(area)*time.Second {
