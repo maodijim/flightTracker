@@ -8,6 +8,22 @@ import (
 	fr "github.com/JeanExtreme002/FlightRadarAPI/go/flightradarapi"
 )
 
+func TestRestoreLongSignalGap(t *testing.T) {
+	now := time.Now()
+	s := server{seen: map[string]time.Time{"OLD": now, "NEW": now}}
+	last := now.Add(-2 * time.Hour)
+	for _, at := range []time.Time{last.Add(-time.Minute), last, last.Add(-time.Minute)} {
+		s.restorePosition(Plane{Flight: "OLD", At: at})
+	}
+	if !s.seen["OLD"].Equal(last) || !s.seen["NEW"].Equal(now) {
+		t.Fatal(s.seen)
+	}
+	batch := s.fallback.pick(now, []string{"OLD", "NEW"}, s.seen, sdkPolling{Mode: "fallback", Delay: 120, Interval: 65})
+	if len(batch) != 1 || !batch["OLD"].Equal(last) {
+		t.Fatal(batch)
+	}
+}
+
 func TestStationarySDKTrackingRetry(t *testing.T) {
 	now := time.Now()
 	ground, speed := true, 0.0

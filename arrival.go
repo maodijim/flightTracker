@@ -101,6 +101,17 @@ func (s *server) observeFlight(p Plane) {
 	s.seen[p.Flight] = p.At
 }
 
+func (s *server) restorePosition(p Plane) {
+	if p.At.IsZero() || p.At.After(time.Now()) {
+		return
+	}
+	// Replace the startup timestamp only for flights with retained positions.
+	if _, tracked := s.seen[p.Flight]; tracked && s.fallback.tracks[p.Flight].last.At.IsZero() {
+		s.seen[p.Flight] = time.Time{}
+	}
+	s.observeFlight(p)
+}
+
 func (s *server) restoreApproaches(ctx context.Context) error {
 	rows, err := s.db.Query(ctx, `SELECT p.aircraft FROM unnest($1::text[]) AS f(flight)
 	 CROSS JOIN LATERAL (SELECT aircraft, observed FROM positions WHERE aircraft->>'Flight'=f.flight
@@ -114,18 +125,7 @@ func (s *server) restoreApproaches(ctx context.Context) error {
 		if err := rows.Scan(&p); err != nil {
 			return err
 		}
-		if time.Since(p.At) >= recoveryLimit {
-			// Restore display evidence without changing the polling clock.
-			if s.fallback.tracks == nil {
-				s.fallback.tracks = make(map[string]approach)
-			}
-			s.fallback.tracks[p.Flight] = classifyApproach(s.fallback.tracks[p.Flight].last, p)
-			continue
-		}
-		if time.Since(s.fallback.tracks[p.Flight].last.At) >= recoveryLimit {
-			s.seen[p.Flight] = time.Time{}
-		}
-		s.observeFlight(p)
+		s.restorePosition(p)
 	}
 	return rows.Err()
 }
