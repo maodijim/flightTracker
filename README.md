@@ -8,6 +8,8 @@ You can search and replay flights recorded on your server or import daily archiv
 
 ![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
 
+The map distinguishes planes, helicopters and balloons in live tracking, predictions and replay. Balloons stay upright. FlightTracker uses available aircraft type and ADS-B category data, recognizes `HBAL` callsigns such as `HBAL846`, and defaults to a plane when the type is unknown.
+
 ### Airport activity
 
 Hover over an airport for a 24-hour preview. Click or tap the marker to choose a range in hours or days, up to the event retention limit. Drag the slider to inspect any of 24 equal intervals in your device’s local time. **Peak** marks the interval with the most landings and takeoffs combined.

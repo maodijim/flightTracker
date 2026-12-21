@@ -13,6 +13,7 @@ import (
 )
 
 type Plane struct {
+	Category                        string  `json:",omitempty"`
 	SDK                             *sdkLeg `json:",omitempty"`
 	Hex, Flight, Reg, Model, Source string
 	Lat, Lon                        float64
@@ -23,6 +24,7 @@ type Plane struct {
 type response struct {
 	Now float64
 	AC  []struct {
+		Category            string
 		Hex, Flight, R, T   string
 		Lat, Lon, GS, Track *float64
 		Alt                 any     `json:"alt_baro"`
@@ -57,6 +59,9 @@ func decode(r io.Reader, name string, now time.Time) ([]Plane, error) {
 			continue
 		}
 		p := Plane{Hex: strings.ToLower(a.Hex), Flight: strings.ToUpper(strings.TrimSpace(a.Flight)), Reg: a.R, Model: a.T, Source: name, Lat: *a.Lat, Lon: *a.Lon, Speed: a.GS, Track: a.Track, At: at}
+		if a.Category == "A7" || a.Category == "B2" {
+			p.Category = a.Category
+		}
 		if !hexPattern.MatchString(p.Hex) {
 			continue
 		}

@@ -46,12 +46,37 @@ const remainingTrack = L.polyline([], {
   interactive: false,
 });
 
-function aircraftIcon(color, heading, size = 26) {
+const helicopterTypes = new Set(`A109 A119 A139 A169 A189 AS32 AS50 AS55 AS65 B06 B105 B212 B222 B230 B407 B412 B429 B430 B505 B525 BK17 EC20 EC25 EC30 EC35 EC45 EC55 EC75 H125 H130 H135 H145 H160 H175 H215 H225 H47 H60 H64 H65 MD52 MD60 MD90 MI8 MI17 R22 R44 R66 S61 S64 S70 S76 S92 UH1`.split(" "));
+const silhouettes = {
+  plane: 'M16 1Q19 2 19 11L30 18V21L18 18L18 25L23 28V31L16 29L9 31V28L14 25L14 18L2 21V18L13 11Q13 2 16 1Z',
+  helicopter: 'M14 17H18L17 26H22V29H17V31H15V29H10V26H15Z M10 12C10 0 22 0 22 12C22 23 10 23 10 12Z M4 3L6 1L16 10L26 1L28 3L18 12L28 21L26 23L16 14L6 23L4 21L14 12Z',
+  balloon: 'M12 24C11 21 5 18 5 11A11 10 0 0 1 27 11C27 18 21 21 20 24Z M12 26H20L19 31H13Z M15 3Q7 11 15 23 M17 3Q25 11 17 23',
+};
+function aircraftKind(p, replay) {
+  if (/^HBAL\d+$/i.test(p.Flight)) return "balloon";
+  if (p.Category === "A7") return "helicopter";
+  const hex = p.Hex?.toLowerCase();
+  let code = p.Model;
+  if (!code && hex) {
+    const previous = replay?.aircraft?.hex === hex ? replay.aircraft : null;
+    for (const a of [p.Metadata, previous, aircraftCache.get(hex)?.data]) {
+      if (!a?.icao_type || (a.mode_s && a.mode_s.toLowerCase() !== hex) ||
+          (p.Reg && a.registration && p.Reg !== a.registration)) continue;
+      code = a.icao_type;
+      break;
+    }
+  }
+  code = code?.trim().toUpperCase();
+  if (code === "BALL" || (p.Category === "B2" && code !== "SHIP")) return "balloon";
+  return helicopterTypes.has(code) ? "helicopter" : "plane";
+}
+function aircraftIcon(color, p, size = 26, kind = aircraftKind(p)) {
+  const heading = kind === "balloon" ? 0 : Number(p.Track) || 0;
   return L.divIcon({
-    className: "jet",
+    className: `jet ${kind}`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<svg width="${size}" height="${size}" viewBox="0 0 32 32" style="display:block;transform-origin:center;transform:rotate(${heading ?? 0}deg)" fill="${color}" stroke="#091521" stroke-width="1"><path d="M16 1Q19 2 19 11L30 18V21L18 18L18 25L23 28V31L16 29L9 31V28L14 25L14 18L2 21V18L13 11Q13 2 16 1Z"/></svg>`,
+    html: `<svg width="${size}" height="${size}" viewBox="0 0 32 32" style="display:block;transform-origin:center;transform:rotate(${heading}deg)" fill="${color}" stroke="#091521" stroke-width="1"><path d="${silhouettes[kind]}"/></svg>`,
   });
 }
 const destinationLine = L.polyline([], {
@@ -155,7 +180,7 @@ function drawPrediction() {
     interactive: false,
   }).addTo(predictedLayer);
   L.marker(coords(estimate), {
-    icon: aircraftIcon(orange, estimate.Track, 30),
+    icon: aircraftIcon(orange, estimate, 30, aircraftKind(selected)),
     zIndexOffset: 1200,
   })
     .bindTooltip(`${nameOf(selected)} · ${label}`, {
@@ -399,7 +424,7 @@ function draw() {
           : p.Ground
             ? "#abb5c4"
             : "#5ce9ff";
-    const icon = aircraftIcon(color, p.Track);
+    const icon = aircraftIcon(color, p);
     const label = stale
       ? [arrivalLabel(p), `${t("Last seen")} ${recordedTime(p.At)}`].filter(Boolean).join(" · ")
       : altitude(p);
@@ -1318,7 +1343,7 @@ async function startReplay(p) {
       animate: false,
     });
     playback.marker = L.marker(coords(points[0]), {
-      icon: aircraftIcon("#ffc45e", points[0].Track, 32),
+      icon: aircraftIcon("#ffc45e", points[0], 32),
       zIndexOffset: 1000,
     }).addTo(markers);
     renderFrame();
@@ -1342,7 +1367,10 @@ function renderFrame() {
   remainingTrack.setLatLngs(remaining);
   const position = flown.at(-1).at(-1);
   playback.marker.setLatLng(position);
-  playback.marker.getElement().firstChild.style.transform = `rotate(${p.Track ?? 0}deg)`;
+  const kind = aircraftKind(p, playback);
+  const marker = playback.marker.getElement();
+  if (!marker.classList.contains(kind)) playback.marker.setIcon(aircraftIcon("#ffc45e", p, 32, kind));
+  else if (kind !== "balloon") marker.firstChild.style.transform = `rotate(${Number(p.Track) || 0}deg)`;
   $("frameInfo").textContent =
     `${t("History")} · ${nameOf(p)} · ${recordedTime(p.At)}\n${aircraftLabel(p, true, playback)}\n${altitude(p)} · ${p.Speed ?? "—"} kt · ${i + 1}/${playback.points.length}`;
   $("play").textContent = t(playback.timer ? "Pause" : "Play");
