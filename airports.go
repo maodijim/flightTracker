@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -41,6 +42,51 @@ func init() {
 }
 
 func stations() airportIndex { return *currentAirports.Load() }
+
+func (s *server) airportSummary(w http.ResponseWriter, r *http.Request) {
+	a := stations()[strings.ToUpper(r.PathValue("code"))]
+	if a == nil {
+		http.NotFound(w, r)
+		return
+	}
+	hours := 24
+	if raw := r.URL.Query().Get("hours"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 3650*24 {
+			http.Error(w, "Invalid hours", http.StatusBadRequest)
+			return
+		}
+		hours = n
+	}
+	var summary json.RawMessage
+	err := s.db.QueryRow(r.Context(), `WITH settings AS (
+ SELECT events AS days, least(events*24,$3::int) AS hours FROM retention
+), nearby AS (
+ SELECT observed, payload->>'Kind' AS kind, payload#>>'{Plane,Hex}' AS hex
+ FROM events WHERE observed BETWEEN now()-(SELECT hours FROM settings)*interval '1 hour' AND now()
+ AND ST_DWithin(ST_MakePoint((payload#>>'{Plane,Lon}')::float8,(payload#>>'{Plane,Lat}')::float8)::geography,
+                ST_MakePoint($1,$2)::geography,3000)
+), movements AS (
+ SELECT *, observed-lag(observed) OVER (PARTITION BY hex,kind ORDER BY observed) AS gap FROM nearby
+), unique_events AS (
+ SELECT *, least(23,floor(extract(epoch FROM now()-observed)/(150*(SELECT hours FROM settings)))::int) AS age
+ FROM movements WHERE gap IS NULL OR gap>interval '30 minutes'
+), hourly AS (
+ SELECT age, count(*) FILTER (WHERE kind='降落') AS landings,
+             count(*) FILTER (WHERE kind='起飞') AS takeoffs
+ FROM generate_series(0,23) AS hours(age) LEFT JOIN unique_events USING(age) GROUP BY age
+)
+SELECT json_build_object('end',now(),'hours',(SELECT hours FROM settings),'days',(SELECT days FROM settings),
+ 'landings',sum(landings),'takeoffs',sum(takeoffs),
+ 'aircraft',(SELECT count(DISTINCT hex) FROM unique_events),
+ 'bins',json_agg(json_build_array(landings,takeoffs) ORDER BY age DESC)) FROM hourly`, a.Lon, a.Lat, hours).Scan(&summary)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, summary)
+}
 
 func mapAirports(w http.ResponseWriter, r *http.Request) {
 	var bounds [4]float64

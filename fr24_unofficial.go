@@ -342,5 +342,5 @@ func sdkPlane(a *fr.Flight, now time.Time) Plane {
 	if !flightPattern.MatchString(flight) {
 		flight = ""
 	}
-	return Plane{Hex: hex, Flight: flight, Reg: a.Registration, Model: a.AircraftCode, Source: sdkName, Lat: lat, Lon: lon, At: at, Alt: a.Altitude, Speed: a.GroundSpeed, Track: a.Heading, Ground: ground}
+	return Plane{SDK: sdkAirports(a), Hex: hex, Flight: flight, Reg: a.Registration, Model: a.AircraftCode, Source: sdkName, Lat: lat, Lon: lon, At: at, Alt: a.Altitude, Speed: a.GroundSpeed, Track: a.Heading, Ground: ground}
 }

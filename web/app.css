@@ -1002,4 +1002,34 @@ label input {
   box-shadow: 0 1px 4px #0006;
 }
 .airport-pin span { background: #123965; border-radius: 4px; padding: 1px 4px; }
+.leaflet-tooltip.airport-summary { padding: 10px 12px; white-space: normal; border-radius: 8px; }
+#map :is(.airport-popup,.airport-summary) {
+  color-scheme:light; --surface:white; --ink:#152d42; --field:#f5f8fc; --edge:#8499ad;
+  --series0:#00756b; --series1:#ad4b04; accent-color:#155db0;
+}
+#map.dark-map :is(.airport-popup,.airport-summary) {
+  color-scheme:dark; --surface:#142839; --ink:#e8f2fa; --field:#20394d; --edge:#648198;
+  --series0:#62ebd2; --series1:#ffb566; accent-color:#82bfff;
+}
+.airport-popup :is(.leaflet-popup-content-wrapper,.leaflet-popup-tip), .leaflet-tooltip.airport-summary {
+  background:var(--surface); color:var(--ink); border-color:var(--edge);
+}
+#map .airport-popup .leaflet-popup-close-button { color:var(--ink); }
+.airport-stats > strong { color:inherit; }
+.airport-info .airport-stats > strong { font-size:17px; line-height:1.3; }
+.airport-info .airport-stats form :is(input,select) { color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:6px; }
+.airport-stats > div:first-of-type { margin: 3px 0 6px; font-size: 12px; }
+.airport-stats > div:last-child { min-height: 4.65em; }
+.airport-stats > div > div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.airport-stats { width:min(275px, 70vw); line-height:1.55; }
+.airport-stats > div:last-child > div:first-child { color:var(--series0); }
+.airport-stats > div:last-child > div:nth-child(2) { color:var(--series1); }
+.airport-stats > div:last-child > div b { color:inherit; }
+.traffic-chart { margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+.traffic-chart svg { display:block; width:100%; touch-action:none; }
+.traffic-chart text { fill:currentColor; font-size:12px; }
+.traffic-chart input { width:100%; margin:0; padding:0; height:28px; }
+.airport-stats form { display:flex; align-items:center; gap:4px; margin:6px 0; }
+.airport-stats form input { width:64px; flex:1; min-width:42px; }
+.airport-stats form :is(input,select,button) { margin:0; padding:5px; min-height:34px; font-size:13px; }
 .airport-info button { display:block; margin-top: 9px; background:#155db0; color:white; padding:8px 12px; }

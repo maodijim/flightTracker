@@ -13,6 +13,7 @@ import (
 )
 
 type Plane struct {
+	SDK                             *sdkLeg `json:",omitempty"`
 	Hex, Flight, Reg, Model, Source string
 	Lat, Lon                        float64
 	Alt, Speed, Track               *float64

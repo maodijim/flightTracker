@@ -8,6 +8,20 @@ You can search and replay flights recorded on your server or import daily archiv
 
 ![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
 
+### Airport activity
+
+Hover over an airport for a 24-hour preview. Click or tap the marker to choose a range in hours or days, up to the event retention limit. Drag the slider to inspect any of 24 equal intervals in your device’s local time. **Peak** marks the interval with the most landings and takeoffs combined.
+
+![SFO in dark mode with recorded landings, takeoffs, distinct aircraft and a traffic chart](docs/airport-summary.png)
+
+*SFO snapshot · Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).*
+
+Counts use events recorded within 3 km of the airport. Repeated events of the same type for one aircraft within 30 minutes count once. Gaps in coverage can appear as zero activity. New databases retain events for 180 days; upgrades keep your current settings.
+
+### Flight routes
+
+The flight card reuses routes from the unofficial FR24 SDK. When you select or follow a live flight without a recent SDK route, FlightTracker may send the aircraft registration to FR24. Lookups share SDK quotas and cooldowns. Set `FR24_FALLBACK=false` to disable SDK requests. The card flags routes that conflict with the aircraft’s position and preserves manual corrections.
+
 ### Import adsb.lol daily archives
 
 Download all parts of one [daily release](https://www.adsb.lol/docs/open-data/historical) from a single instance. In **History → Import daily archive**, select the parts together, a joined `.tar`, or a gzip-compressed `trace_full_*.json`. Choose all aircraft, one hex address, tracked callsigns, or saved monitoring areas. One matching sample selects the aircraft's entire day. Filters use settings at import start. Keep the tab open; you can close History. Cancellation preserves saved traces. Progress measures archive bytes scanned. Search **Imported archives** by callsign, registration or hex to replay.
@@ -118,7 +132,7 @@ The server downloads the OurAirports directory in the background at startup and 
 - **Monitor an area.** By default, FlightTracker monitors a 35-nautical-mile radius around Hong Kong International Airport. Keep 1–4 areas. Click **+ Add area** or **Edit** to use your current location, enter coordinates, or select the map center. Set the radius from 1 to 250 nautical miles. Browser geolocation and system notifications require localhost or HTTPS.
 - **Track a flight.** Add up to five ADS-B callsigns such as `CPA100` one at a time. Select a callsign to follow it on the map, even outside all monitored areas. FlightTracker does not currently convert IATA flight numbers printed on tickets. Area monitoring continues during tracking. FlightTracker merges reports by aircraft address, uses the latest position, and fills in missing identification details. Aircraft disappear from the live list after more than 60 seconds without an update.
 - **View a flight path.** Click an aircraft to see the past 24 hours. Dotted yellow lines bridge gaps over five minutes.
-- **History → Database retention** sets separate limits for positions and events (1–3650 days, default 7 each) and archives (days since latest import, 0 for unlimited by default). Settings apply to everyone. Hourly cleanup permanently deletes expired records.
+- **History → Database retention** sets separate limits for positions and events (1–3650 days, default 7 days for positions and 180 days for events) and archives (days since latest import, 0 for unlimited by default). Settings apply to everyone. Hourly cleanup permanently deletes expired records.
 - **Review takeoffs and landings.** The latest 50 events use ground-state changes within 90 seconds. After a longer gap (up to 30 minutes), a ground report from the same aircraft can recover a landing when the previous callsign was known, the new callsign matches or is absent, and the displacement is plausible (up to 100 NM). The timestamp is when ground status was observed. Missing or incorrect reports can still cause missed or false alerts.
 - **Webhooks** sends server alerts independently of the browser. Select Telegram (bot token from @BotFather and chat ID; start the bot in your chat first), Slack (Incoming Webhook URL), or Discord (channel webhook URL). Save each separately, then use **Send test**. All enabled channels receive tracked callsigns, or events in saved areas with an empty watchlist. The server retries failed deliveries up to five total attempts; duplicates are possible. Credentials are shared and stored unencrypted in PostgreSQL. Keep the dashboard private.
 - **Receive notifications.** Keep the page open after enabling notifications. Alerts cover all tracked callsigns, or all monitoring areas when the watchlist is empty. If the browser suspends the page, alerts may arrive late or be missed.

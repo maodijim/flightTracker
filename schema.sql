@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS retention (
  id boolean PRIMARY KEY CHECK(id), positions int NOT NULL CHECK(positions BETWEEN 1 AND 3650),
  events int NOT NULL CHECK(events BETWEEN 1 AND 3650), archives int NOT NULL CHECK(archives BETWEEN 0 AND 3650)
 );
-INSERT INTO retention VALUES(true,7,7,0) ON CONFLICT DO NOTHING;
+INSERT INTO retention VALUES(true,7,180,0) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS airport_cache(id boolean PRIMARY KEY CHECK(id), data text NOT NULL, updated timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS tracker_config (id boolean PRIMARY KEY CHECK(id), settings jsonb NOT NULL);
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS airplanes_key text NOT NULL DEFAULT '';

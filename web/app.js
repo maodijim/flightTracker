@@ -691,6 +691,46 @@ function checkRequest(v, Action, extra = {}) {
     body: JSON.stringify({ ...v, Action, ...extra }),
   });
 }
+const sdkLegs = new Map();
+function matchingSDK(fix, p, start) {
+  const reg = value => (value || "").toUpperCase().replaceAll("-", "");
+  return fix?.SDK?.ID && fix.SDK.callsign_icao === p.Flight && fix.Hex === p.Hex &&
+    fix.Flight === p.Flight && (!p.Reg || reg(fix.Reg) === reg(p.Reg)) &&
+    Date.parse(fix.At) >= Date.parse(start) - 60000 &&
+    Math.abs(Date.parse(fix.At) - Date.parse(p.At)) < 900000;
+}
+async function loadSDK(state, p, points) {
+  const {key, v} = state;
+  const previous = sdkLegs.get(key);
+  const saved = p.SDK ? p : points.findLast(a => a.SDK && Date.parse(a.At) <= Date.parse(p.At) && Date.parse(a.At) >= Date.parse(v.Start));
+  let fix = matchingSDK(previous?.fix, p, v.Start) ? previous.fix : null;
+  if (matchingSDK(saved, p, v.Start) && (!fix || Date.parse(saved.At) >= Date.parse(fix.At))) fix = saved;
+  if (fix) {
+    if (!previous && sdkLegs.size >= 128) sdkLegs.delete(sdkLegs.keys().next().value);
+    sdkLegs.set(key, {fix});
+    if (state.sdk !== fix.SDK) {
+      state.sdk = fix.SDK;
+      renderRoute();
+    }
+    return;
+  }
+  if (state.sdk) {
+    state.sdk = null;
+    renderRoute();
+  }
+  if (previous?.until > Date.now() || playback || !selectedIsLive() ||
+      !p.Reg || Date.now()-Date.parse(p.At)>120000 || state.result?.Source === "Manual correction" ||
+      (transition?.airport && transition?.departureAirport)) return;
+  if (sdkLegs.size >= 128) sdkLegs.delete(sdkLegs.keys().next().value);
+  sdkLegs.set(key, {until:Date.now()+120000});
+  try {
+    const row = await api(`sdk-route/${p.Hex}?flight=${encodeURIComponent(p.Flight)}`, {method:"POST"});
+    if (routeCheck !== state || !matchingSDK(row, p, v.Start) || state.sdk) return;
+    sdkLegs.set(key, {fix:row});
+    state.sdk = row.SDK;
+    renderRoute();
+  } catch { /* Continue with the available reference route. */ }
+}
 async function checkFlight(points, p) {
   if ($("route").hidden || !p.Flight) return;
   let start = departureSeen;
@@ -712,7 +752,10 @@ async function checkFlight(points, p) {
   const key = `${p.Hex}:${p.Flight}:${start}`;
   // The same aircraft can operate another leg under the same callsign.
   if (routeCheck && routeCheck.key !== key) showRoute(p, true);
-  if (routeCheck?.key === key && routeCheck.until > Date.now()) return;
+  if (routeCheck?.key === key && routeCheck.until > Date.now()) {
+    if (!routeCheck.pending) loadSDK(routeCheck, p, points);
+    return;
+  }
   const d = new Date(start);
   const date = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
     .toISOString()
@@ -725,6 +768,7 @@ async function checkFlight(points, p) {
     Number: "",
   };
   const state = (routeCheck ??= { key, v });
+  state.pending = true;
   state.until = Date.now() + 900000;
   updateLinks();
   renderRoute();
@@ -750,13 +794,17 @@ async function checkFlight(points, p) {
       state.error = true;
       renderRoute();
     }
+  } finally {
+    state.pending = false;
+    if (routeCheck === state) loadSDK(state, p, points);
   }
 }
 function updateLinks() {
   if (!routeCheck) return;
   const v = routeCheck.v;
-  v.Number = /^[A-Z0-9]{2}\d{1,4}$/.test(referenceRoute?.callsign_iata)
-    ? referenceRoute.callsign_iata
+  const number = routeCheck.sdk?.callsign_iata || referenceRoute?.callsign_iata;
+  v.Number = /^[A-Z0-9]{2}\d{1,4}$/.test(number)
+    ? number
     : v.Flight.startsWith("DAL") && /^DAL\d{1,4}$/.test(v.Flight)
       ? "DL" + v.Flight.slice(3)
       : "";
@@ -790,13 +838,14 @@ $("editRoute").onclick = async () => {
   $("flightDate").value = v.Date;
   dialogLinks();
   $("correctFrom").value =
-    result?.Origin?.iata_code ||
+    (result?.Source === "Manual correction" ? result.Origin?.iata_code : "") ||
     (transition?.takeoff ? transition.airport : transition?.departureAirport)
-      ?.iata_code ||
+      ?.iata_code || editingCheck.sdk?.origin?.iata_code || result?.Origin?.iata_code ||
     "";
   $("correctTo").value =
-    result?.Destination?.iata_code ||
+    (result?.Source === "Manual correction" ? result.Destination?.iata_code : "") ||
     (!transition?.takeoff && transition?.airport?.iata_code) ||
+    editingCheck.sdk?.destination?.iata_code || result?.Destination?.iata_code ||
     "";
   $("routeError").textContent = "";
   $("routeDialog").showModal();
@@ -853,14 +902,25 @@ $("braveForm").onsubmit = (e) => {
   setSearch(false);
 };
 $("removeBrave").onclick = () => setSearch(true);
+function routePositionConflict(p, origin, destination) {
+  if (!p || !origin?.position || !destination?.position) return false;
+  const direct = map.distance(origin.position, destination.position);
+  const via = map.distance(origin.position, coords(p)) + map.distance(coords(p), destination.position);
+  // Allow terminal vectors and weather diversions before rejecting a reference leg.
+  return via - direct > Math.max(300000, direct * 0.35);
+}
 function renderRoute() {
   updateLinks();
-  const checked = routeCheck?.result;
-  if (!referenceRoute && !checked?.Source && routeController) return;
+  const sdk = routeCheck?.sdk;
+  const checked = sdk && routeCheck.result?.Source !== "Manual correction" ? {
+    Source: "Flightradar24 · SDK",
+    Origin: sdk.origin?.position ? sdk.origin : null,
+    Destination: sdk.destination?.position ? sdk.destination : null,
+  } : routeCheck?.result;
+  if (!referenceRoute && !checked?.Source && !transition && routeController) return;
   if (
     !referenceRoute &&
-    !transition?.airport &&
-    !transition?.departureAirport &&
+    !transition &&
     !routeCheck
   )
     return;
@@ -874,50 +934,43 @@ function renderRoute() {
       checked.Source === "Brave Search"
         ? `${t("Web estimate")} · Brave Search`
         : t(checked.Source);
-    if (
-      checked.Source !== "Manual correction" &&
-      transition &&
-      (map.distance(
-        transition.point,
-        (transition.takeoff ? origin : destination).position,
-      ) > 5000 ||
-        (transition.departureAirport &&
-          map.distance(transition.departureAirport.position, origin.position) >
-            5000))
-    )
-      origin = destination = null;
-  } else if (transition && (!origin?.position || !destination?.position)) {
-    origin = destination = null;
-  } else if (transition) {
-    const nearOrigin = map.distance(transition.point, origin.position) <= 5000;
-    const nearDestination =
-      map.distance(transition.point, destination.position) <= 5000;
-    if (nearOrigin !== nearDestination) {
-      if (transition.takeoff !== nearOrigin) {
-        [origin, destination] = [destination, origin];
-      }
-      note = transition.takeoff
+  }
+  if (transition && checked?.Source !== "Manual correction") {
+    const { takeoff, airport, departureAirport, point } = transition;
+    const observedFrom = takeoff ? airport : departureAirport;
+    const observedTo = takeoff ? null : airport;
+    const expected = takeoff ? origin : destination;
+    const matches = expected?.position && map.distance(point, expected.position) <= 5000;
+    // A single matched endpoint cannot establish the reverse flight.
+    if (checked?.Source === "Flightradar24 · SDK" && !expected && airport) {
+      origin = observedFrom ?? origin;
+      destination = observedTo ?? destination;
+    } else if (!matches || (observedFrom && observedTo)) {
+      origin = observedFrom;
+      destination = observedTo;
+      note = t("Airport inferred from ground position");
+    } else {
+      origin = observedFrom ?? origin;
+      destination = observedTo ?? destination;
+      note = takeoff
         ? t("Departure matched · Destination estimated")
         : t("Arrival matched · Origin estimated");
-    } else if (!nearOrigin) {
-      origin = destination = null;
     }
-  }
-  if (transition && (!origin || !destination)) {
-    origin = transition.takeoff
-      ? transition.airport
-      : transition.departureAirport;
-    destination = transition.takeoff ? null : transition.airport;
-    note = t("Airport inferred from ground position");
     if (!origin && !destination)
       note = t("No nearby airport matched the ground position.");
+    else if (expected && !matches) note = t("Route conflicts with observed airport");
   }
-  if ((checked?.Source && !destination) || (checked?.Source && !origin))
-    note = t("Route conflicts with observed airport");
   if (!referenceRoute && !transition && !checked?.Source)
     note = t("No airport information available");
+  if (checked?.Source !== "Manual correction" &&
+      !(transition?.departureAirport && transition?.airport) &&
+      routePositionConflict(selected, origin, destination)) {
+    origin = transition?.takeoff ? transition.airport : transition?.departureAirport;
+    destination = transition?.takeoff ? null : transition?.airport;
+    note = t("Reference route conflicts with aircraft position");
+  }
   referenceETA =
-    !checked?.Source && referenceRoute && (!transition || transition.takeoff)
+    ((!checked?.Source && referenceRoute) || checked?.Source === "Flightradar24 · SDK") && (!transition || transition.takeoff)
       ? destination?.position
       : null;
   destinationPoint =
@@ -925,9 +978,6 @@ function renderRoute() {
     (transition && !transition.takeoff)
       ? destination?.position
       : null;
-  // Keep available route endpoints visible even when unsuitable for ETA.
-  origin ??= checked?.Origin ?? referenceRoute?.origin;
-  destination ??= checked?.Destination ?? referenceRoute?.destination;
   mapDestination = destination?.position;
   drawPrediction();
   drawProgress(origin, destination);
@@ -956,7 +1006,8 @@ function renderRoute() {
     box.append(button);
   }
   const credit = document.createElement("small");
-  credit.textContent = note;
+  credit.textContent = checked?.Source === "Flightradar24 · SDK" && note !== checked.Source
+    ? `${note} · ${checked.Source}` : note;
   box.append(credit);
   for (const url of checked?.Links || [])
     box.append(sourceLink(new URL(url).hostname, url));
@@ -1816,17 +1867,141 @@ async function updateAirportPins() {
     const badge = document.createElement("span");
     badge.textContent = code;
     const icon = L.divIcon({className:"airport-pin", html:badge, iconSize:[48,40], iconAnchor:[24,12],popupAnchor:[0,-12]});
-    const marker = L.marker(pos,{pane:"airports",icon,title:`${code} · ${a.Name}`});
-    marker.bindPopup(() => {
+    const marker = L.marker(pos,{pane:"airports",icon,alt:`${code} · ${a.Name}`});
+    marker.bindTooltip(() => airportSummary(a), {className:"airport-summary", opacity:1});
+    marker.on("popupopen", () => marker.closeTooltip());
+    marker.bindPopup(" ", {className:"airport-popup"}).on("popupopen", () => {
       const box = document.createElement("div"), action = document.createElement("button");
       box.className = "airport-info";
-      box.textContent = `${[a.IATA,a.ICAO].filter(Boolean).join(" / ")} · ${a.Name}`;
+      box.append(airportSummary(a, marker));
       action.textContent = t("Monitor nearby aircraft");
       action.onclick = () => {marker.closePopup(); visitAirport(code);};
       box.append(action);
-      return box;
+      marker.getPopup().setContent(box);
     }).addTo(airportPins);
   }
+}
+function trafficChart({bins: hourly, end, hours}, interactive) {
+  const section = document.createElement("section");
+  section.className = "traffic-chart";
+  const date = i => new Date(Date.parse(end) - (24-i)*hours*150000);
+  const day = i => date(i).toLocaleDateString([], {month:"numeric",day:"numeric"});
+  const time = i => date(i).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", hourCycle:"h23", ...(hours%2 ? {second:"2-digit"} : {})});
+  const stamp = i => (hours>24 ? day(i)+" " : "")+time(i);
+  const caption = `${hours*2.5} ${t("min per point · Device time")}`;
+  const peak = hourly.reduce((best, [a,b], i) => a+b > hourly[best][0]+hourly[best][1] ? i : best, 0);
+  const max = Math.ceil(Math.max(...hourly.flat())/2)*2;
+  const x = i => 24 + i*10, y = n => 80 - 70*n/max;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 275 103");
+  function draw(tag, attrs, text) {
+    const el = document.createElementNS(svg.namespaceURI, tag);
+    for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+    if (text !== undefined) el.textContent = text;
+    return svg.appendChild(el);
+  }
+  for (const n of [0,max/2,max]) {
+    draw("path", {d:`M24 ${y(n)}h230`,stroke:"currentColor",opacity:.2});
+    draw("text", {x:18,y:y(n)+4,"text-anchor":"end"},n);
+  }
+  for (const i of [0,8,16,23]) draw("text", {x:x(i),y:98,"text-anchor":"middle"},hours>48 ? day(i) : time(i));
+  for (const j of [0,1]) draw("polyline", {
+    points:hourly.map((pair,i)=>`${x(i)},${y(pair[j])}`).join(" "),
+    fill:"none",stroke:`var(--series${j})`,"stroke-width":2,"stroke-dasharray":j?"4 2":"none"
+  });
+  const cursor = draw("path", {stroke:"currentColor",opacity:.6});
+  const detail = document.createElement("div");
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = 0;
+  slider.max = 23;
+  slider.setAttribute("aria-label",caption);
+  function select(i) {
+    const [a,b] = hourly[i];
+    cursor.setAttribute("d",`M${x(i)} 6V82`);
+    const landing = document.createElement("span"), takeoff = document.createElement("span");
+    landing.style.color = "var(--series0)";
+    takeoff.style.color = "var(--series1)";
+    landing.textContent = `↘ ${a}`;
+    takeoff.textContent = `↗ ${b}`;
+    detail.replaceChildren(`${i===peak?t("Peak")+" · ":""}${stamp(i)}–${stamp(i+1)} · ${a+b} (`, landing, " / ", takeoff, ")");
+    slider.value = i;
+    slider.setAttribute("aria-valuetext",`${time(i)} ${t("Landings")} ${a}, ${t("Takeoffs")} ${b}`);
+  }
+  select(peak);
+  section.append(caption,svg,detail);
+  if (interactive) {
+    slider.oninput = () => select(Number(slider.value));
+    svg.onpointermove = svg.onpointerdown = e => {
+      const rect = svg.getBoundingClientRect();
+      select(Math.max(0,Math.min(23,Math.round(((e.clientX-rect.left)*275/rect.width-24)/10))));
+    };
+    section.append(slider);
+  }
+  return section;
+}
+function airportSummary(a, marker) {
+  const box = document.createElement("div");
+  box.className = "airport-stats";
+  const title = document.createElement("strong"), period = document.createElement("div"), stats = document.createElement("div");
+  title.textContent = `${[a.IATA,a.ICAO].filter(Boolean).join(" / ")} · ${a.Name}`;
+  period.textContent = t("Recorded within 3 km · Last 24 hours");
+  stats.textContent = t("Loading activity…");
+  box.append(title, period, stats);
+  let request;
+  async function load(hours) {
+    if (!box.isConnected) return;
+    request?.abort();
+    request = new AbortController();
+    const {signal} = request;
+    stats.textContent = t("Loading activity…");
+    try {
+      const data = await api(`airports/${encodeURIComponent(a.IATA || a.ICAO)}/summary?hours=${hours}`, {signal});
+      if (signal.aborted || !box.isConnected) return;
+      if (marker) {
+        const form = document.createElement("form");
+        const amount = document.createElement("input"), unit = document.createElement("select");
+        amount.type = "number";
+        amount.min = 1;
+        amount.required = true;
+        amount.setAttribute("aria-label", t("Last"));
+        unit.add(new Option(t("Hours"),"1"));
+        unit.add(new Option(t("Days"),"24"));
+        unit.value = data.hours%24 ? "1" : "24";
+        amount.value = data.hours/Number(unit.value);
+        unit.onchange = () => amount.max = data.days*24/Number(unit.value);
+        unit.onchange();
+        const apply = document.createElement("button");
+        apply.textContent = t("Apply");
+        form.append(t("Last"),amount,unit,apply);
+        form.onsubmit = e => {
+          e.preventDefault();
+          load(Number(amount.value)*Number(unit.value));
+        };
+        period.replaceChildren(`3 km · ${data.hours} h · ${t("Retention (days)")}: ${data.days}`,form);
+      }
+      if (!data.landings && !data.takeoffs) {
+        stats.textContent = t("No recorded activity");
+        return;
+      }
+      stats.replaceChildren();
+      for (const [label, value, icon] of [["Landings", data.landings,"↘ "], ["Takeoffs", data.takeoffs,"↗ "], ["Distinct aircraft", data.aircraft,""]]) {
+        const row = document.createElement("div"), count = document.createElement("b");
+        count.textContent = value.toLocaleString();
+        row.append(icon+t(label), count);
+        stats.append(row);
+      }
+      if (data.bins && box.isConnected) {
+        stats.append(trafficChart(data, !!marker));
+      }
+    } catch {
+      if (!signal.aborted) stats.textContent = t("Activity unavailable");
+    } finally {
+      if (marker && !signal.aborted && box.isConnected) marker.getPopup().update();
+    }
+  }
+  setTimeout(() => load(24), 150);
+  return box;
 }
 map.on("moveend", updateAirportPins);
 updateAirportPins();
