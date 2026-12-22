@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -24,13 +23,27 @@ func (s *server) fr24Token() string {
 func (s provider) collectFR24(ctx context.Context, c Config, pacer *requestPacer) ([]Plane, error) {
 	var planes []Plane
 	// Keep watchlist coverage independent of the per-box result cap.
-	if len(c.Flights) > 0 {
-		rows, err := pacer.fetch(ctx, s, "?callsigns="+url.QueryEscape(strings.Join(c.Flights, ","))+"&data_sources=ADSB,MLAT&limit=15")
+	var callsigns, hexes []string
+	for _, key := range c.Flights {
+		if hex := aircraftHex(key); hex != "" {
+			hexes = append(hexes, hex)
+		} else {
+			callsigns = append(callsigns, key)
+		}
+	}
+	for _, group := range []struct {
+		param string
+		ids   []string
+	}{{"callsigns", callsigns}, {"hex", hexes}} {
+		if len(group.ids) == 0 {
+			continue
+		}
+		rows, err := pacer.fetch(ctx, s, "?"+group.param+"="+url.QueryEscape(strings.Join(group.ids, ","))+"&data_sources=ADSB,MLAT&limit=15")
 		if err != nil {
 			return nil, err
 		}
 		for _, p := range rows {
-			if slices.Contains(c.Flights, p.Flight) {
+			if matchesTarget(c.Flights, p) {
 				planes = append(planes, p)
 			}
 		}

@@ -420,6 +420,7 @@ input {
   text-align: left;
   white-space: normal;
 }
+#watch .registration-warning { display:block; color:#ffc45e; margin-top:4px; line-height:1.4; }
 #watch button:first-child,
 #settings {
   color: var(--a);
@@ -732,7 +733,24 @@ i:nth-of-type(3) {
 #lookupTimes[hidden] {
   display: none;
 }
-#follow {
+#airportOptions {
+  position:absolute;
+  z-index:1100;
+  background:#142434;
+  color:#f2f7fc;
+  border:1px solid #456078;
+  border-radius:8px;
+  max-height:min(36vh,300px);
+  overflow:auto;
+  box-shadow:0 6px 18px #0006;
+}
+#airportOptions [role=option] { padding:8px 10px; font-size:12px; line-height:1.4; cursor:pointer; }
+#airportOptions [role=option] + [role=option] { border-top:1px solid #30465a; }
+#airportOptions [role=option]:hover, #airportOptions [aria-selected=true] { background:var(--a); color:#091724; }
+#track { gap:6px; }
+#trackMode { width:auto; max-width:32%; font-size:13px; padding:7px 3px; }
+#flight { flex:1; min-width:0; font-size:13px; }
+#follow, #followAircraft {
   margin-top: 10px;
   width: 100%;
 }
@@ -1015,6 +1033,17 @@ label input {
   background:var(--surface); color:var(--ink); border-color:var(--edge);
 }
 #map .airport-popup .leaflet-popup-close-button { color:var(--ink); }
+.airport-flights summary { cursor:pointer; font-weight:600; padding:6px 0; }
+.airport-flights input { width:100%; padding:7px; color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:6px; }
+.airport-flights > div { height:min(160px,22vh); overflow:auto; overscroll-behavior:contain; font-size:12px; }
+.airport-flights button.airport-flight {
+  width:100%; margin:0; padding:5px 4px; text-align:left; cursor:pointer;
+  font-family:inherit; font-size:11px; line-height:1.4; font-weight:400;
+  color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--edge);
+}
+.airport-flight strong { font-size:inherit; color:inherit; }
+.airport-flights button.airport-flight:is(:hover,:focus-visible) { background:var(--field); text-decoration:underline; }
+#map .airport-popup .leaflet-popup-content { max-height:70vh; overflow-y:auto; }
 .airport-stats > strong { color:inherit; }
 .airport-info .airport-stats > strong { font-size:17px; line-height:1.3; }
 .airport-info .airport-stats form :is(input,select) { color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:6px; }
@@ -1033,3 +1062,11 @@ label input {
 .airport-stats form input { width:64px; flex:1; min-width:42px; }
 .airport-stats form :is(input,select,button) { margin:0; padding:5px; min-height:34px; font-size:13px; }
 .airport-info button { display:block; margin-top: 9px; background:#155db0; color:white; padding:8px 12px; }
+#restoreForm {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#restoreForm label { display: flex; align-items: center; gap: 6px; }
+#restoreForm input[type="checkbox"] { width: auto; }

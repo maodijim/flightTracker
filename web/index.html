@@ -38,15 +38,21 @@
       <aside>
         <section>
           <form id="track">
+            <select id="trackMode" aria-label="Tracking mode">
+              <option value="flight" data-i18n>Flight</option>
+              <option value="aircraft" data-i18n>Aircraft</option>
+              <option value="airport" data-i18n>Airport</option>
+            </select>
             <input
               id="flight"
-              placeholder="Callsign or airport, e.g. HKG"
-              aria-label="Callsign or airport code"
+              placeholder="Callsign, e.g. QQE525"
+              aria-label="Callsign, e.g. QQE525"
               maxlength="8"
               pattern="[a-zA-Z0-9]{1,8}"
               required
             /><button class="accent" data-i18n>Track</button>
           </form>
+          <div id="airportOptions" role="listbox" hidden></div>
           <div id="monitors">
             <div id="watch" hidden></div>
             <div class="monitorHeading">
@@ -132,6 +138,7 @@
             <div id="detail"></div>
             <button id="replaySelected" data-i18n>Replay track</button>
             <button id="follow" data-i18n>Track this callsign</button>
+            <button id="followAircraft" data-i18n>Track this aircraft</button>
           </div>
         </div>
         <div id="playback" hidden>
@@ -238,6 +245,28 @@
     </dialog>
     <dialog id="archive">
       <h3 data-i18n>History</h3>
+      <form action="/api/backup" method="post">
+        <button type="submit" data-i18n>Download backup (ZIP)</button>
+        <small data-i18n>Includes tracking settings and history. Credentials are excluded.</small>
+      </form>
+      <details>
+        <summary data-i18n>Import backup</summary>
+        <form id="restoreForm">
+          <input id="restoreFile" type="file" accept=".zip" required />
+          <small data-i18n>Trusted FlightTracker ZIP only (up to 4 GiB).</small>
+          <select name="mode">
+            <option value="merge" data-i18n>Merge and skip duplicates</option>
+            <option value="replace" data-i18n>Replace selected data</option>
+          </select>
+          <label><input type="checkbox" name="include" value="positions" checked /><span data-i18n>Recorded positions</span></label>
+          <label><input type="checkbox" name="include" value="events" checked /><span data-i18n>Flight events</span></label>
+          <label><input type="checkbox" name="include" value="daily_traces" checked /><span data-i18n>Imported archives</span></label>
+          <label><input type="checkbox" name="include" value="metadata" checked /><span data-i18n>Aircraft and route data</span></label>
+          <label><input type="checkbox" name="include" value="settings" /><span data-i18n>Overwrite tracking, retention and search settings</span></label>
+          <button type="submit" data-i18n>Start restore</button>
+          <output id="restoreStatus" role="status"></output>
+        </form>
+      </details>
       <details id="retentionSettings">
         <summary data-i18n>Database retention</summary>
         <form id="retentionForm">

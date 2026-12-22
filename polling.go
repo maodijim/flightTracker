@@ -65,6 +65,36 @@ const (
 	fr24Source
 )
 
+func (p intervals) markerSeconds(status map[string]string, sky string, rules policies, retry map[string]time.Time) int {
+	shortest := 0
+	consider := func(seconds, area int, mode string) {
+		if seconds <= 0 || mode == "disabled" {
+			return
+		}
+		if area > 0 && (mode == "area" || mode == "all" && area < seconds) {
+			seconds = area
+		}
+		if shortest == 0 || seconds < shortest {
+			shortest = seconds
+		}
+	}
+	for i, seconds := range p.trackingIntervals() {
+		name := providerNames[i]
+		state := status[name]
+		if name == "OpenSky" {
+			state = sky
+		}
+		if state == "Online" && retry[name].IsZero() {
+			consider(seconds, rules[name].Area, rules[name].Mode)
+		}
+	}
+	if status[sdkName] == "Online" {
+		sdk := p.sdkSettings()
+		consider(sdk.Interval, sdk.Area, sdk.Mode)
+	}
+	return max(120, shortest)
+}
+
 func (p intervals) trackingIntervals() [6]int {
 	return [6]int{p.ADSB, p.Airplanes, p.OpenSky, p.Exchange, p.Fi, p.FR24}
 }

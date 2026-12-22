@@ -243,7 +243,7 @@ function home(area) {
     : zones.getBounds();
   if (!area)
     for (const p of planes)
-      if (config?.Flights.includes(p.Flight)) view.extend(coords(p));
+      if (trackedKey(p)) view.extend(coords(p));
   if (view.isValid())
     map.fitBounds(view, { padding: [12, 12], animate: false });
 }
@@ -285,9 +285,18 @@ const focusRing = L.circle([0, 0], {
 });
 let focusKey = "",
   focusQueue = Promise.resolve();
+function aircraftKey(p) {
+  return "@" + p.Hex.toUpperCase();
+}
+function matchesTarget(key, p) {
+  return key.startsWith("@") ? key === aircraftKey(p) : key === p.Flight;
+}
+function trackedKey(p, c = config) {
+  return c?.Flights.find(key => !c.Paused?.includes(key) && matchesTarget(key, p));
+}
 function focusedPlane() {
   if (playback) return null;
-  if (!selected || !config?.Flights.includes(selected.Flight) || config.Paused?.includes(selected.Flight)) return null;
+  if (!selected || !trackedKey(selected)) return null;
   return planes.find(
     (p) =>
       p.Hex === selected.Hex &&
@@ -297,13 +306,13 @@ function focusedPlane() {
 }
 function syncFocus(renew = false) {
   const p = document.hidden ? null : focusedPlane();
-  const key = p ? `${p.Flight}:${p.Hex}` : "";
+  const key = p ? `${trackedKey(p)}:${p.Hex}` : "";
   const changed = key !== focusKey;
   if (!changed && (!renew || !key)) return;
   focusKey = key;
   const body = JSON.stringify({
     Tab: focusTab,
-    Flight: p?.Flight,
+    Flight: p && trackedKey(p),
     Hex: p?.Hex,
   });
   focusQueue = focusQueue
@@ -407,19 +416,20 @@ function draw() {
   $("log").classList.toggle("active", logs);
   // Keep the route anchored to the last observation without counting it as live.
   const missing = selected && !selectedIsLive();
-  const inactive = Object.values(lastState?.lastKnown || {}).filter(
-    (p) =>
-      !planes.some((live) => live.Hex === p.Hex || live.Flight === p.Flight) &&
-      p.Hex !== selected?.Hex,
-  );
-  const visible = [...planes, ...inactive];
+  const inactive = Object.entries(lastState?.lastKnown || {}).filter(
+    ([key,p]) => !planes.some(live => live.Hex === p.Hex || matchesTarget(key, live)) && p.Hex !== selected?.Hex,
+  ).map(([,p]) => p).filter((p,i,all) => all.findIndex(other => other.Hex === p.Hex) === i);
+  const pinned = new Set(inactive.map(p => p.Hex));
+  if (selected) pinned.add(selected.Hex);
+  const recent = (lastState?.recent || []).filter(p => !pinned.has(p.Hex));
+  const visible = [...planes, ...inactive, ...recent];
   if (missing) visible.push(selected);
-  for (const p of visible) {
+  for (const [index, p] of visible.entries()) {
     const active = p.Hex === selected?.Hex && p.At === selected.At,
-      stale = (active && missing) || inactive.includes(p),
+      stale = index >= planes.length,
       color = active
         ? "#ffc45e"
-        : config.Flights.includes(p.Flight)
+        : trackedKey(p)
           ? "#62eb96"
           : p.Ground
             ? "#abb5c4"
@@ -438,14 +448,14 @@ function draw() {
         direction: "top",
         offset: [0, -10],
       })
-      .on("click", () => choose(p, stale && config.Flights.includes(p.Flight)))
+      .on("click", () => choose(p, stale && trackedKey(p)))
       .addTo(markers);
   }
   for (const item of logs ? events : ordered) {
     const p = logs ? item.Plane : item,
       row = document.createElement("button");
     row.className = "row" + (selected?.Hex === p.Hex ? " chosen" : "");
-    row.classList.toggle("tracked", config.Flights.includes(p.Flight));
+    row.classList.toggle("tracked", !!trackedKey(p));
     row.innerHTML =
       '<span><b></b><small></small></span><span><strong style="display:inline;font:inherit"></strong><small></small></span>';
     row.querySelector("b").textContent = nameOf(p);
@@ -480,6 +490,7 @@ function draw() {
     $("detail").textContent =
       `${aircraftLabel(p, true)}\n${t("Altitude")} ${altitude(p)} · ${p.Speed ?? "—"} kt\n${t("Heading")} ${p.Track ?? "—"}°\n${p.Source}\n${missing ? t("Last seen") + " " + recordedTime(p.At) + "\n" + p.Lat.toFixed(4) + ", " + p.Lon.toFixed(4) : t("Updated") + " " + time(p.At)}`;
     $("follow").hidden = !p.Flight || config.Flights.includes(p.Flight);
+    $("followAircraft").hidden = !/^[0-9a-f]{6}$/i.test(p.Hex) || config.Flights.includes(aircraftKey(p));
     if (missing) $("detail").prepend(t("Last measured values") + "\n");
     if (missing && arrivalLabel(p)) $("detail").prepend(arrivalLabel(p) + "\n");
   }
@@ -489,21 +500,8 @@ let routeFlight,
   routeController,
   referenceRoute,
   transition;
-let mapDestination, destinationPoint, referenceETA, lookup, departureSeen;
+let mapDestination, lookup, departureSeen;
 const dashboardZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-function headingToward(p, target) {
-  if (!target || p.Track == null) return false;
-  const rad = Math.PI / 180;
-  const from = p.Lat * rad,
-    to = target[0] * rad;
-  const delta = (target[1] - p.Lon) * rad;
-  const bearing = Math.atan2(
-    Math.sin(delta) * Math.cos(to),
-    Math.cos(from) * Math.sin(to) -
-      Math.sin(from) * Math.cos(to) * Math.cos(delta),
-  );
-  return Math.cos(bearing - p.Track * rad) >= 0.5;
-}
 function renderTimes() {
   const p = selected;
   $("sheetETA").textContent =
@@ -537,20 +535,17 @@ function renderTimes() {
   let onLabel = landed ? "Observed landing" : "Est. landing";
   const notes = [`${t("Local time")} (${dashboardZone})`];
   if (times) notes.push("FlightAware");
-  const target =
-    destinationPoint || (headingToward(p, referenceETA) && referenceETA);
   if (
     !on &&
     (active || estimate?.routed) &&
     airborne &&
-    target &&
+    mapDestination &&
     p.Speed >= 100
   ) {
-    const hours = map.distance(coords(estimate || p), target) / 1852 / p.Speed;
+    const hours = map.distance(coords(estimate || p), mapDestination) / 1852 / p.Speed;
     if (hours > 0.01 && hours < 24) {
       on = (estimate ? now : Date.parse(p.At)) + hours * 3600000;
       onLabel = "Rough ETA";
-      if (!destinationPoint) notes.push(t("Assumes ADSBDB destination"));
       notes.push(t("Direct distance / ground speed"));
     }
   }
@@ -639,7 +634,7 @@ async function showRoute(plane, newLeg = false) {
     estimate = null;
     $("estimate").hidden = true;
     drawProgress(null, null);
-    mapDestination = destinationPoint = referenceETA = referenceRoute = null;
+    mapDestination = referenceRoute = null;
     routeCheck = null;
     drawDestinationLine();
   }
@@ -994,15 +989,6 @@ function renderRoute() {
     destination = transition?.takeoff ? null : transition?.airport;
     note = t("Reference route conflicts with aircraft position");
   }
-  referenceETA =
-    ((!checked?.Source && referenceRoute) || checked?.Source === "Flightradar24 · SDK") && (!transition || transition.takeoff)
-      ? destination?.position
-      : null;
-  destinationPoint =
-    checked?.Source === "Manual correction" ||
-    (transition && !transition.takeoff)
-      ? destination?.position
-      : null;
   mapDestination = destination?.position;
   drawPrediction();
   drawProgress(origin, destination);
@@ -1236,6 +1222,48 @@ async function searchRecordings() {
   }
 }
 let retention;
+$("restoreForm").onsubmit = (e) => {
+  e.preventDefault();
+  const form = e.currentTarget, status = $("restoreStatus");
+  const params = new URLSearchParams(new FormData(form));
+  const file = $("restoreFile").files[0];
+  if (!params.has("include")) {
+    status.textContent = t("Select data to restore");
+    return;
+  }
+  if (file.size > 4 * 1024 ** 3) {
+    status.textContent = t("Trusted FlightTracker ZIP only (up to 4 GiB).");
+    return;
+  }
+  const settings = params.getAll("include").includes("settings");
+  if (params.get("mode") === "replace" && !confirm(t("Delete selected data and replace it with this backup? Replacing events also clears pending alerts."))) return;
+  if (settings && !confirm(t("Overwrite shared settings? Shorter retention may delete history at cleanup."))) return;
+  const req = new XMLHttpRequest();
+  req.open("POST", `/api/restore?${params}`);
+  req.setRequestHeader("Content-Type", "application/zip");
+  req.responseType = "json";
+  req.upload.onprogress = (event) => {
+    if (event.lengthComputable) status.textContent = `${Math.floor(100 * event.loaded / event.total)}%`;
+  };
+  req.upload.onload = () => { status.textContent = t("Restoring backup…"); };
+  req.onloadend = () => {
+    for (const el of form.elements) el.disabled = false;
+    if (req.status !== 200 || !req.response) {
+      status.textContent = t(req.status === 409 ? "Restore in progress" : "Import failed");
+      return;
+    }
+    const { Imported, Skipped } = req.response;
+    form.reset();
+    status.textContent = `${t("Imported")}: ${Imported} · ${t("Skipped")}: ${Skipped}`;
+    if (settings) {
+      alert(status.textContent);
+      location.reload();
+    }
+  };
+  for (const el of form.elements) el.disabled = true;
+  status.textContent = "0%";
+  req.send(file);
+};
 $("retentionForm").onsubmit = async (e) => {
   e.preventDefault();
   if (!retention) return;
@@ -1466,7 +1494,7 @@ function choose(p, follow = false) {
   if (!p || p.Hex !== selected?.Hex || card.hidden) snapSheet(0);
   archiveRequest++;
   if (playback) stopReplay();
-  following = follow ? p.Flight : "";
+  following = typeof follow === "string" ? follow : follow ? p.Flight : "";
   cameraPaused = false;
   selected = p;
   if (p) map.panTo(coords(p), { animate: false });
@@ -1599,7 +1627,7 @@ function alertEvents() {
     if (lastID == null || e.ID <= lastID || !notify) continue;
     if (
       config.Flights.length
-        ? !config.Flights.includes(p.Flight) || config.Paused?.includes(p.Flight)
+        ? !trackedKey(p)
         : !config.Areas.some(
             (a) => map.distance(coords(p), coords(a)) <= a.Radius * 1852,
           )
@@ -1628,8 +1656,7 @@ async function refresh() {
     config = c;
     planes = data.planes.sort(
       (a, b) =>
-        Number(c.Flights.includes(b.Flight)) -
-        Number(c.Flights.includes(a.Flight)),
+        Number(!!trackedKey(b,c)) - Number(!!trackedKey(a,c)),
     );
     events = data.events;
     if (changed) {
@@ -1643,7 +1670,7 @@ async function refresh() {
       alertEvents();
       return;
     }
-    const target = following && planes.find((p) => p.Flight === following);
+    const target = following && planes.find((p) => matchesTarget(following,p));
     if (target) {
       planes = [target, ...planes.filter((p) => p !== target)];
       selected = target;
@@ -1773,9 +1800,9 @@ function renderMonitors(data) {
       const inactive = paused.includes(f);
       const remaining = paused.filter((v) => v !== f);
       const action = t(inactive ? "Resume" : "Pause");
-      const found = planes.some((p) => p.Flight === f);
+      const found = planes.find(p => matchesTarget(f,p));
       const last = data.lastKnown?.[f];
-      const transition = data.events.find((e) => e.Plane.Flight === f && e.Plane.Hex === last?.Hex);
+      const transition = data.events.find((e) => matchesTarget(f,e.Plane) && e.Plane.Hex === last?.Hex);
       const landed = transition?.Kind === "降落" && Date.parse(transition.Plane.At) >= Date.parse(last.At) - 30 * 60000 &&
         (last.Ground === true || Date.parse(transition.Plane.At) >= Date.parse(last.At));
       let label = found ? t("Tracking") : t("Waiting for signal");
@@ -1785,11 +1812,26 @@ function renderMonitors(data) {
       }
       if (landed) label = `${t("Landed")} · ${recordedTime(transition.Plane.At)}`;
       if (inactive) label = t("Paused");
+      const aircraft = f.startsWith("@");
+      const plane = found || last;
+      const reg = aircraft && (plane?.Reg || localStorage.getItem(`registration:${f}`));
+      const title = aircraft ? [reg || f.slice(1), plane?.Flight].filter(Boolean).join(" · ") : f;
       const focus = button(
-        `◎ ${f} · ${label}`,
+        aircraft ? `✈ ${title}` : `◎ ${title} · ${label}`,
         () => focusFlight(f),
         `${t("Center map on tracked aircraft")} ${f}`,
       );
+      if (aircraft) {
+        const details = document.createElement("small");
+        details.textContent = [reg && f.slice(1), plane?.Model, label].filter(Boolean).join(" · ");
+        focus.append(document.createElement("br"), details);
+        if (!inactive && data.sdkMissingRegistration?.[f]) {
+          const warning = document.createElement("small");
+          warning.className = "registration-warning";
+          warning.textContent = "⚠ " + t("FR24 Unofficial: Registration unavailable. Other providers are unaffected.");
+          focus.append(warning);
+        }
+      }
       focus.disabled = inactive;
       focus.classList.toggle("active", !cameraPaused && following === f);
       return row(
@@ -1808,7 +1850,7 @@ function renderMonitors(data) {
     }),
   );
   $("settings").disabled = config.Areas.length >= 4;
-  $("settings").title = t("Up to 5 callsigns and 4 areas");
+  $("settings").title = t("Up to 5 targets and 4 areas");
   $("areas").replaceChildren(
     ...config.Areas.map((a, i) => {
       const airport = data.airports[i];
@@ -1881,10 +1923,17 @@ async function updateAirportPins() {
   if (request.signal.aborted || map.getZoom() !== zoom) return;
   airportBounds = bounds;
   airportZoom = zoom;
-  airportPins.clearLayers();
+  // Expanding the flight list can auto-pan the map and trigger this refresh.
+  const placed = [];
+  airportPins.eachLayer(pin => {
+    if (pin.isPopupOpen() && bounds.contains(pin.getLatLng())) {
+      placed.push(map.project(pin.getLatLng(), zoom));
+    } else {
+      airportPins.removeLayer(pin);
+    }
+  });
   const rank = a => (a.IATA ? 2 : 0) + (/international/i.test(a.Name) ? 1 : 0);
   list.sort((a,b) => rank(b)-rank(a) || a.Name.localeCompare(b.Name));
-  const placed = [];
   for (const a of list) {
     if (!a.IATA && zoom < 9) continue;
     const code = a.IATA || a.ICAO;
@@ -1968,6 +2017,60 @@ function trafficChart({bins: hourly, end, hours}, interactive) {
   }
   return section;
 }
+function airportFlights(flights, marker) {
+  const panel = document.createElement("details"), heading = document.createElement("summary");
+  panel.className = "airport-flights";
+  heading.textContent = `${t("Flights")} (${flights.length.toLocaleString()})`;
+  const search = document.createElement("input"), list = document.createElement("div");
+  search.type = "search";
+  search.placeholder = t("Flight, registration or hex");
+  search.setAttribute("aria-label", search.placeholder);
+  panel.append(heading, search, list);
+  const date = new Intl.DateTimeFormat(undefined, {dateStyle:"short", timeStyle:"short"});
+  function filter() {
+    const query = search.value.trim().toUpperCase();
+    list.replaceChildren();
+    list.scrollTop = 0;
+    let index = 0;
+    function more() {
+      let shown = 0;
+      while (index < flights.length && shown < 50) {
+        const f = flights[index++];
+        const labels = [f.plane.Flight,f.plane.Reg,f.plane.Hex].filter(Boolean);
+        if (query && !labels.some(v => v.toUpperCase().includes(query))) continue;
+        const row = document.createElement("button"), id = document.createElement("strong");
+        row.className = "airport-flight";
+        row.onclick = () => {
+          marker.closePopup();
+          choose(f.plane);
+        };
+        id.textContent = labels.join(" · ");
+        row.append(id, document.createElement("br"), f.landing ? "↘ " + t("Landing") : "↗ " + t("Takeoff"), " · ", date.format(new Date(f.at)));
+        list.append(row);
+        shown++;
+      }
+      if (index < flights.length) {
+        const button = document.createElement("button");
+        button.textContent = t("Show more");
+        button.onclick = event => {
+          // Once detached, Leaflet can mistake the button click for a map click.
+          event.stopPropagation();
+          button.remove();
+          more();
+        };
+        list.append(button);
+      }
+      if (!list.childElementCount) list.textContent = t("No matching flights");
+    }
+    more();
+  }
+  search.oninput = filter;
+  panel.ontoggle = () => {
+    if (panel.open) filter();
+    if (panel.isConnected) marker.getPopup().update();
+  };
+  return panel;
+}
 function airportSummary(a, marker) {
   const box = document.createElement("div");
   box.className = "airport-stats";
@@ -1984,7 +2087,7 @@ function airportSummary(a, marker) {
     const {signal} = request;
     stats.textContent = t("Loading activity…");
     try {
-      const data = await api(`airports/${encodeURIComponent(a.IATA || a.ICAO)}/summary?hours=${hours}`, {signal});
+      const data = await api(`airports/${encodeURIComponent(a.IATA || a.ICAO)}/summary?hours=${hours}${marker ? "&flights=1" : ""}`, {signal});
       if (signal.aborted || !box.isConnected) return;
       if (marker) {
         const form = document.createElement("form");
@@ -2022,6 +2125,7 @@ function airportSummary(a, marker) {
       if (data.bins && box.isConnected) {
         stats.append(trafficChart(data, !!marker));
       }
+      if (marker && data.flights?.length) stats.append(airportFlights(data.flights, marker));
     } catch {
       if (!signal.aborted) stats.textContent = t("Activity unavailable");
     } finally {
@@ -2045,7 +2149,7 @@ async function visitAirport(code) {
     return focusArea(existing);
   }
   if (config.Areas.length >= 4)
-    return toast(t("Up to 5 callsigns and 4 areas"));
+    return toast(t("Up to 5 targets and 4 areas"));
   const saved = await save({
     Areas: [...config.Areas, { Airport: code, Radius: config.Areas[0].Radius }],
   });
@@ -2057,17 +2161,119 @@ async function visitAirport(code) {
     t("Switched to {0}. Nearby aircraft will appear on the next update.", code),
   );
 }
-$("track").onsubmit = (e) => {
+const airportOptions = $("airportOptions"), trackInput = $("flight");
+let airportTimer, airportSearch, airportIndex = -1;
+function closeAirportOptions() {
+  clearTimeout(airportTimer);
+  airportSearch?.abort();
+  airportOptions.hidden = true;
+  airportOptions.replaceChildren();
+  airportIndex = -1;
+  trackInput.removeAttribute("aria-activedescendant");
+  if (trackInput.hasAttribute("role")) trackInput.setAttribute("aria-expanded", "false");
+}
+function suggestAirports() {
+  closeAirportOptions();
+  const q = trackInput.value.trim();
+  if ($("trackMode").value !== "airport" || q.length < 2) return;
+  airportTimer = setTimeout(async () => {
+    airportSearch = new AbortController();
+    const {signal} = airportSearch;
+    let rows;
+    try {
+      rows = await api(`airports/search?q=${encodeURIComponent(q)}`, {signal});
+    } catch { return; }
+    if (signal.aborted || !rows.length) return;
+    rows.forEach((a,i) => {
+      const option = document.createElement("div");
+      option.id = `airport-option-${i}`;
+      option.setAttribute("role", "option");
+      option.textContent = `${[a.IATA,a.ICAO].filter(Boolean).join(" / ")} · ${a.Name}`;
+      option.onmousedown = e => e.preventDefault();
+      option.onclick = () => {
+        trackInput.value = a.IATA || a.ICAO;
+        closeAirportOptions();
+      };
+      airportOptions.append(option);
+    });
+    airportOptions.style.width = `${$("track").clientWidth}px`;
+    airportOptions.hidden = false;
+    trackInput.setAttribute("aria-expanded", "true");
+  }, 160);
+}
+trackInput.addEventListener("input", suggestAirports);
+trackInput.addEventListener("focus", suggestAirports);
+trackInput.addEventListener("blur", closeAirportOptions);
+trackInput.addEventListener("keydown", e => {
+  if (e.key === "Escape") return closeAirportOptions();
+  if (airportOptions.hidden || e.isComposing) return;
+  const options = airportOptions.children;
+  if (e.key === "Enter" && airportIndex >= 0) {
+    e.preventDefault();
+    return options[airportIndex].click();
+  }
+  if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  options[airportIndex]?.setAttribute("aria-selected", "false");
+  airportIndex = e.key === "ArrowDown" ? (airportIndex+1)%options.length : airportIndex <= 0 ? options.length-1 : airportIndex-1;
+  const current = options[airportIndex];
+  current.setAttribute("aria-selected", "true");
+  trackInput.setAttribute("aria-activedescendant", current.id);
+  current.scrollIntoView({block:"nearest"});
+});
+$("trackMode").onchange = () => {
+  closeAirportOptions();
+  const airport = $("trackMode").value === "airport";
+  for (const [attr,value] of Object.entries({role:"combobox", "aria-controls":"airportOptions", "aria-expanded":"false", "aria-autocomplete":"list", autocomplete:"off"})) {
+    if (airport) trackInput.setAttribute(attr,value);
+    else trackInput.removeAttribute(attr);
+  }
+  const [hint,pattern,max] = {
+    flight: ["Callsign, e.g. QQE525", "[a-zA-Z0-9]{1,8}", 8],
+    aircraft: ["Registration or Hex", "[A-Za-z0-9\\-]{2,12}", 12],
+    airport: ["Airport name or code", "[a-zA-Z]{3,4}", 80],
+  }[$("trackMode").value];
+  const input = $("flight");
+  input.placeholder = t(hint);
+  input.setAttribute("aria-label", t(hint));
+  input.pattern = pattern;
+  input.maxLength = max;
+  input.value = "";
+};
+$("track").onsubmit = async (e) => {
   e.preventDefault();
   const value = $("flight").value.toUpperCase();
-  if (/^[A-Z]{3,4}$/.test(value)) return visitAirport(value);
-  trackFlight(value);
+  const mode = $("trackMode").value;
+  if (mode === "airport") {
+    closeAirportOptions();
+    return visitAirport(value);
+  }
+  if (mode === "aircraft" && !/^[A-F0-9]{6}$/.test(value)) {
+    const submit = $("track").querySelector("button");
+    submit.disabled = true;
+    submit.textContent = t("Looking up…");
+    let hex;
+    try {
+      const record = await api(`registration/${encodeURIComponent(value)}`);
+      hex = record?.mode_s?.toUpperCase();
+      if (record?.registration?.toUpperCase() !== value || !/^[A-F0-9]{6}$/.test(hex)) throw Error();
+    } catch {
+      return toast(t("Could not verify registration. Check it or enter the ICAO Hex."));
+    } finally {
+      submit.disabled = false;
+      submit.textContent = t("Track");
+    }
+    if ($("trackMode").value !== mode || $("flight").value.toUpperCase() !== value) return;
+    localStorage.setItem(`registration:@${hex}`, value);
+    return trackFlight("@" + hex);
+  }
+  trackFlight(mode === "aircraft" ? "@" + value : value);
 };
 async function trackFlight(flight) {
   if (!config) return;
   if (!config.Flights.includes(flight)) {
     if (config.Flights.length >= 5)
-      return toast(t("Up to 5 callsigns and 4 areas"));
+      return toast(t("Up to 5 targets and 4 areas"));
     if (saving) return;
     const submit = $("track").querySelector("button");
     submit.disabled = true;
@@ -2084,12 +2290,12 @@ async function trackFlight(flight) {
   focusFlight(flight);
 }
 function focusFlight(flight) {
-  const target = planes.find((p) => p.Flight === flight);
+  const target = planes.find(p => matchesTarget(flight,p));
   logs = false;
   if (!target) {
     const last = lastState?.lastKnown?.[flight];
     if (last) {
-      choose(last, true);
+      choose(last, flight);
       return toast(
         arrivalLabel(last) || t("Last known position. Following resumes when the signal returns."),
       );
@@ -2103,9 +2309,10 @@ function focusFlight(flight) {
       ),
     );
   }
-  choose(target, true);
+  choose(target, flight);
 }
 $("follow").onclick = () => trackFlight(selected.Flight);
+$("followAircraft").onclick = () => trackFlight(aircraftKey(selected));
 function setCoords(lat, lon) {
   $("lat").value = lat.toFixed(5);
   $("lon").value = lon.toFixed(5);

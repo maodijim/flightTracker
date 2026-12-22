@@ -83,7 +83,7 @@ func (c *Config) validate() error {
 	}
 	for i, v := range c.Flights {
 		v = strings.ToUpper(strings.TrimSpace(v))
-		if !flightPattern.MatchString(v) || slices.Contains(c.Flights[:i], v) {
+		if (!flightPattern.MatchString(v) && aircraftHex(v) == "") || slices.Contains(c.Flights[:i], v) {
 			return errors.New("请检查坐标、范围和呼号")
 		}
 		c.Flights[i] = v
@@ -94,6 +94,22 @@ func (c *Config) validate() error {
 		}
 	}
 	return nil
+}
+
+// @ distinguishes a persistent ICAO address from a hex-looking callsign.
+func aircraftHex(key string) string {
+	if len(key) == 7 && key[0] == '@' {
+		if hex := strings.ToLower(key[1:]); hexPattern.MatchString(hex) {
+			return hex
+		}
+	}
+	return ""
+}
+
+func aircraftKey(hex string) string { return "@" + strings.ToUpper(hex) }
+
+func matchesTarget(keys []string, p Plane) bool {
+	return slices.Contains(keys, p.Flight) || slices.Contains(keys, aircraftKey(p.Hex))
 }
 
 func (c Config) activeFlights() []string {
@@ -196,12 +212,13 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 			recordArea(ctx, area[0], rows)
 		}
 		for _, p := range rows {
-			if flight == "" && len(areas) < len(c.Areas) && !slices.Contains(c.Flights, p.Flight) && !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
+			if flight == "" && len(areas) < len(c.Areas) && !matchesTarget(c.Flights, p) && !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
 				continue
 			}
-			if flight == "" || slices.Contains(strings.Split(flight, ","), p.Flight) {
+			if flight == "" || matchesTarget(strings.Split(flight, ","), p) {
 				planes = append(planes, p)
 				seen[p.Flight] = true
+				seen[aircraftKey(p.Hex)] = true
 			}
 		}
 	}
@@ -222,6 +239,19 @@ func (source provider) collect(ctx context.Context, c Config, pacer *requestPace
 	var missing []string
 	for _, f := range c.Flights {
 		if !seen[f] {
+			if hex := aircraftHex(f); hex != "" {
+				path := "hex/" + hex
+				if source.name == fiName {
+					path = "v2/" + path
+				} else if source.name == exchangeName {
+					path = "icao/" + hex
+				}
+				fetch(path, f)
+				if failure != nil {
+					return planes, failure
+				}
+				continue
+			}
 			if source.name == exchangeName {
 				missing = append(missing, f)
 				continue

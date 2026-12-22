@@ -77,6 +77,7 @@ func sdkBlocked() bool {
 
 type fr24Fallback struct {
 	tracks          map[string]approach
+	missingReg      map[string]bool
 	areaStart       time.Time
 	areaBusy        bool
 	started, failed time.Time
@@ -139,6 +140,11 @@ func (s *server) pickSDKFlights(now time.Time, p sdkPolling) map[string]time.Tim
 	return s.fallback.pick(now, flights, s.seen, p)
 }
 
+// A stale ground report cannot rule out a subsequent departure.
+func (a approach) recentGround(now time.Time) bool {
+	return a.confirmedGround() && now.Sub(a.last.At) < 5*time.Minute
+}
+
 func (f *fr24Fallback) pick(now time.Time, flights []string, seen map[string]time.Time, p sdkPolling) map[string]time.Time {
 	if p.Interval == 0 || p.Mode == "disabled" || p.Mode == "area" || f.busy || now.Sub(f.started) < time.Duration(p.Spacing)*time.Second || now.Sub(f.failed) < time.Duration(p.Cooldown)*time.Second {
 		return nil
@@ -154,7 +160,7 @@ func (f *fr24Fallback) pick(now time.Time, flights []string, seen map[string]tim
 	var batch map[string]time.Time
 	for _, key := range flights {
 		a := f.tracks[key]
-		if p.Mode == "fallback" && a.confirmedGround() {
+		if p.Mode == "fallback" && a.recentGround(now) {
 			continue
 		}
 		delay, retry := a.timing(now, p)
@@ -192,7 +198,7 @@ func (s *server) fallbackCurrent(flight string, last time.Time) bool {
 	p := s.polling.sdkSettings()
 	at, tracked := s.seen[flight]
 	a := s.fallback.tracks[flight]
-	if p.Mode == "fallback" && a.confirmedGround() {
+	if p.Mode == "fallback" && a.recentGround(time.Now()) {
 		return false
 	}
 	delay, _ := a.timing(time.Now(), p)
@@ -212,7 +218,9 @@ func (s *server) runFR24Fallback(flight string, last time.Time, settings sdkPoll
 		}
 		var p Plane
 		var err error
-		if target := s.recoveryTarget(flight, last); target.final {
+		if hex := aircraftHex(flight); hex != "" {
+			p, err = s.lookupSDKAircraft(ctx, hex, last)
+		} else if target := s.recoveryTarget(flight, last); target.final {
 			client, createErr := newSDKClient()
 			if createErr != nil {
 				return nil, createErr

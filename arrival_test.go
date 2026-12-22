@@ -76,7 +76,7 @@ func TestRecoveryWithoutSDK(t *testing.T) {
 
 func TestGroundSDKFallback(t *testing.T) {
 	now := time.Now()
-	last := now.Add(-48 * time.Hour)
+	last := now.Add(-4 * time.Minute)
 	ground := true
 	plane := Plane{At: last, Ground: &ground}
 	for _, mode := range []string{"fallback", "tracking", "all"} {
@@ -98,6 +98,10 @@ func TestGroundSDKFallback(t *testing.T) {
 		check(mode != "fallback")
 		ground = false
 		check(true)
+		ground = true
+		plane.At = now.Add(-48 * time.Hour)
+		check(true)
+		plane.At = last
 	}
 }
 

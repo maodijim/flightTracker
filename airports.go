@@ -62,7 +62,8 @@ func (s *server) airportSummary(w http.ResponseWriter, r *http.Request) {
 	err := s.db.QueryRow(r.Context(), `WITH settings AS (
  SELECT events AS days, least(events*24,$3::int) AS hours FROM retention
 ), nearby AS (
- SELECT observed, payload->>'Kind' AS kind, payload#>>'{Plane,Hex}' AS hex
+ SELECT observed, payload->>'Kind' AS kind, payload#>>'{Plane,Hex}' AS hex,
+        CASE WHEN $4::boolean THEN payload->'Plane' END AS plane
  FROM events WHERE observed BETWEEN now()-(SELECT hours FROM settings)*interval '1 hour' AND now()
  AND ST_DWithin(ST_MakePoint((payload#>>'{Plane,Lon}')::float8,(payload#>>'{Plane,Lat}')::float8)::geography,
                 ST_MakePoint($1,$2)::geography,3000)
@@ -79,13 +80,66 @@ func (s *server) airportSummary(w http.ResponseWriter, r *http.Request) {
 SELECT json_build_object('end',now(),'hours',(SELECT hours FROM settings),'days',(SELECT days FROM settings),
  'landings',sum(landings),'takeoffs',sum(takeoffs),
  'aircraft',(SELECT count(DISTINCT hex) FROM unique_events),
- 'bins',json_agg(json_build_array(landings,takeoffs) ORDER BY age DESC)) FROM hourly`, a.Lon, a.Lat, hours).Scan(&summary)
+ 'flights',CASE WHEN $4 THEN (SELECT json_agg(json_build_object(
+    'at',observed,'landing',kind='降落','plane',plane) ORDER BY observed DESC)
+    FROM unique_events WHERE kind IN ('降落','起飞')) END,
+ 'bins',json_agg(json_build_array(landings,takeoffs) ORDER BY age DESC)) FROM hourly`,
+		a.Lon, a.Lat, hours, r.URL.Query().Get("flights") == "1").Scan(&summary)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, summary)
+}
+
+func searchAirports(w http.ResponseWriter, r *http.Request) {
+	reply(w, airportSuggestions(r.URL.Query().Get("q")))
+}
+
+func airportSuggestions(query string) []*station {
+	q := strings.ToUpper(strings.TrimSpace(query))
+	results := []*station{}
+	if len(q) < 2 || len(q) > 256 {
+		return results
+	}
+	var groups [5][]*station
+	for code, a := range stations() {
+		if a.IATA != "" && code != a.IATA {
+			continue
+		}
+		rank := 0
+		switch {
+		case a.IATA == q || a.ICAO == q:
+		case strings.HasPrefix(a.IATA, q):
+			rank = 1
+		case strings.HasPrefix(a.ICAO, q):
+			rank = 2
+		default:
+			name := strings.ToUpper(a.Name)
+			if !strings.Contains(name, q) {
+				continue
+			}
+			rank = 3
+			if !strings.HasPrefix(name, q) {
+				rank++
+			}
+		}
+		groups[rank] = append(groups[rank], a)
+	}
+	for _, group := range groups {
+		slices.SortFunc(group, func(a, b *station) int {
+			if (a.IATA == "") != (b.IATA == "") {
+				return len(b.IATA) - len(a.IATA)
+			}
+			return strings.Compare(a.IATA+a.ICAO, b.IATA+b.ICAO)
+		})
+		results = append(results, group[:min(len(group), 8-len(results))]...)
+		if len(results) == 8 {
+			break
+		}
+	}
+	return results
 }
 
 func mapAirports(w http.ResponseWriter, r *http.Request) {

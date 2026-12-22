@@ -133,8 +133,12 @@ func main() {
 	mux.HandleFunc("GET /api/web-search", s.searchSettings)
 	mux.HandleFunc("PUT /api/web-search", s.searchSettings)
 	mux.HandleFunc("POST /api/route-check", s.checkHandler("https://api.search.brave.com/res/v1/web/search"))
-	mux.HandleFunc("GET /api/aircraft/{hex}", s.metadataHandler("https://api.adsbdb.com/v0/aircraft/"))
+	metadata := s.metadataHandler(aircraftRegistryURL)
+	mux.HandleFunc("GET /api/aircraft/{hex}", metadata)
+	mux.HandleFunc("GET /api/registration/{registration}", metadata)
 	mux.HandleFunc("GET /api/retention", s.retention)
+	mux.HandleFunc("POST /api/backup", s.backup)
+	mux.HandleFunc("POST /api/restore", s.restoreBackup)
 	mux.HandleFunc("PUT /api/retention", s.retention)
 	mux.HandleFunc("POST /api/imports/{hex}", s.uploadTrace)
 	mux.HandleFunc("POST /api/imports", s.uploadBatch)
@@ -142,6 +146,7 @@ func main() {
 	mux.HandleFunc("GET /api/imports/{id}", s.importReplay)
 	mux.HandleFunc("GET /api/airport-near", airportNear)
 	mux.HandleFunc("GET /api/airports", mapAirports)
+	mux.HandleFunc("GET /api/airports/search", searchAirports)
 	mux.HandleFunc("GET /api/airports/{code}/summary", s.airportSummary)
 	mux.HandleFunc("GET /api/route/{flight}", routeHandler("https://api.adsbdb.com/v0/callsign/"))
 	mux.HandleFunc("POST /api/times/{flight}", timesHandler("https://aeroapi.flightaware.com/aeroapi/flights/", os.Getenv("AEROAPI_KEY")))
@@ -400,6 +405,18 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	added, key, sky := newFlights(s.config, c), s.savedKey, s.sky
+	s.applyTracking(c, added)
+	plan := s.plan(time.Now(), true)
+	s.mu.Unlock()
+	if len(added) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource|exchangeSource|fiSource|fr24Source, plan)
+	}
+	reply(w, c)
+}
+
+func (s *server) applyTracking(c Config, added []string) {
 	s.config = c
 	if s.seen == nil {
 		s.seen = map[string]time.Time{}
@@ -409,6 +426,7 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(active, f) {
 			delete(s.seen, f)
 			delete(s.fallback.tracks, f)
+			delete(s.fallback.missingReg, f)
 			delete(s.fallback.tried, f)
 			for _, due := range s.approachDue {
 				delete(due, f)
@@ -418,16 +436,6 @@ func (s *server) configure(w http.ResponseWriter, r *http.Request) {
 	for _, f := range added {
 		s.seen[f] = time.Now()
 	}
-	plan := s.plan(time.Now(), true)
-	s.mu.Unlock()
-	// The UI refreshes state as soon as this response arrives. A failed first
-	// lookup leaves the saved watchlist intact for the regular 12-second batch.
-	if len(added) > 0 {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		s.collectOnce(ctx, Config{Flights: added}, key, sky, adsbSource|airplanesSource|exchangeSource|fiSource|fr24Source, plan)
-	}
-	reply(w, c)
 }
 
 func (s *server) changeKey(w http.ResponseWriter, r *http.Request) {
@@ -511,6 +519,10 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	sdk := poll.sdkSettings()
 	poll.SDK = &sdk
 	sdkStatus := s.fallback.status(sdk, time.Now())
+	var missingReg map[string]bool
+	if sdk.Interval > 0 && sdk.Mode != "disabled" && sdk.Mode != "area" {
+		missingReg = maps.Clone(s.fallback.missingReg)
+	}
 	arrivals := map[string]string{}
 	recovering := !sdk.Fixed && (sdk.Mode == "tracking" || sdk.Mode == "all" || sdk.Mode == "fallback") && sdk.Interval > 0 && !sdkBlocked()
 	for i, seconds := range s.polling.trackingIntervals() {
@@ -569,25 +581,6 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	if !saved && os.Getenv("AIRPLANES_API_KEY") == "" {
 		status["Airplanes.live"] = "No API key"
 	}
-	var planes, events, lastKnown json.RawMessage
-	err := s.db.QueryRow(r.Context(), `WITH latest AS (
- SELECT DISTINCT ON(hex) * FROM positions WHERE observed>now()-interval '60 seconds' ORDER BY hex,observed DESC
- ) SELECT coalesce(jsonb_agg(aircraft ORDER BY aircraft->>'Flight'),'[]'),
- (SELECT coalesce(jsonb_agg(payload || jsonb_build_object('ID',id) ORDER BY id DESC),'[]') FROM (SELECT * FROM events ORDER BY id DESC LIMIT 50) e),
- (SELECT coalesce(jsonb_object_agg(f,prev.aircraft),'{}') FROM unnest($2::text[]) AS flights(f)
- CROSS JOIN LATERAL (SELECT aircraft FROM positions WHERE aircraft->>'Flight'=f AND observed>now()-(SELECT positions FROM retention)*interval '24 hours' ORDER BY observed DESC LIMIT 1) prev)
- FROM latest WHERE aircraft->>'Flight'=ANY($2::text[]) OR ST_DWithin(point,(SELECT point FROM latest WHERE hex=$3 AND aircraft->>'Flight'=$4),$5) OR EXISTS (
- SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS a("Lat" float8,"Lon" float8,"Radius" int)
- WHERE ST_DWithin(point,ST_SetSRID(ST_MakePoint(a."Lon",a."Lat"),4326)::geography,a."Radius"*1852))`, c.Areas, c.Flights, focus.Hex, focus.Flight, focusRadius*1852).Scan(&planes, &events, &lastKnown)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	airports := make([]*station, len(c.Areas))
-	index := stations()
-	for i, a := range c.Areas {
-		airports[i] = index[a.Airport]
-	}
 	retryAt := map[string]time.Time{}
 	for i, name := range map[int]string{0: "adsb.lol", 1: "Airplanes.live", 3: exchangeName, 4: fiName, 5: fr24Name} {
 		if name == fr24Name && poll.FR24 == 0 {
@@ -601,9 +594,6 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, err)
 		return
-	}
-	if status == nil {
-		status = map[string]string{}
 	}
 	for n, p := range rules {
 		u := counts[n]
@@ -622,7 +612,28 @@ func (s *server) state(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	reply(w, map[string]any{"arrivals": arrivals, "usage": counts, "rules": rules, "areaCount": len(compactAreas(c.Areas)), "fr24Saved": frSaved, "fr24Env": frEnv, "exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
+	markerSeconds := poll.markerSeconds(status, skyState.Status, rules, retryAt)
+	var planes, recent, events, lastKnown json.RawMessage
+	err = s.db.QueryRow(r.Context(), `WITH latest AS (
+ SELECT DISTINCT ON(hex) *, observed>now()-interval '60 seconds' AS live FROM positions WHERE observed>now()-$6::int*interval '1 second' ORDER BY hex,observed DESC
+ ) SELECT coalesce(jsonb_agg(aircraft ORDER BY aircraft->>'Flight') FILTER (WHERE live),'[]'),
+ coalesce(jsonb_agg(aircraft) FILTER (WHERE NOT live),'[]'),
+ (SELECT coalesce(jsonb_agg(payload || jsonb_build_object('ID',id) ORDER BY id DESC),'[]') FROM (SELECT * FROM events ORDER BY id DESC LIMIT 50) e),
+ (SELECT coalesce(jsonb_object_agg(f,prev.aircraft),'{}') FROM unnest($2::text[]) AS flights(f)
+ CROSS JOIN LATERAL (SELECT aircraft FROM positions WHERE (aircraft->>'Flight'=f OR hex=lower(substring(f from '^@(.+)$'))) AND observed>now()-(SELECT positions FROM retention)*interval '24 hours' ORDER BY observed DESC LIMIT 1) prev)
+ FROM latest WHERE aircraft->>'Flight'=ANY($2::text[]) OR ('@'||upper(hex))=ANY($2::text[]) OR ST_DWithin(point,(SELECT point FROM latest WHERE hex=$3 AND (aircraft->>'Flight'=$4 OR '@'||upper(hex)=$4)),$5) OR EXISTS (
+ SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS a("Lat" float8,"Lon" float8,"Radius" int)
+ WHERE ST_DWithin(point,ST_SetSRID(ST_MakePoint(a."Lon",a."Lat"),4326)::geography,a."Radius"*1852))`, c.Areas, c.Flights, focus.Hex, focus.Flight, focusRadius*1852, markerSeconds).Scan(&planes, &recent, &events, &lastKnown)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	airports := make([]*station, len(c.Areas))
+	index := stations()
+	for i, a := range c.Areas {
+		airports[i] = index[a.Airport]
+	}
+	reply(w, map[string]any{"sdkMissingRegistration": missingReg, "recent": recent, "markerSeconds": markerSeconds, "arrivals": arrivals, "usage": counts, "rules": rules, "areaCount": len(compactAreas(c.Areas)), "fr24Saved": frSaved, "fr24Env": frEnv, "exchangeSaved": exchangeSaved, "exchangeEnv": exchangeEnv, "lastKnown": lastKnown, "adsbSaved": adsbSaved, "adsbDefault": adsbDefault, "adsbAuto": adsbAuto, "adsbEnv": os.Getenv("ADSB_LOL_API_KEY") != "", "retryAt": retryAt, "polling": poll, "openSky": skyState, "skySaved": skySaved, "skyEnv": skyEnv().valid(), "timesEnabled": os.Getenv("AEROAPI_KEY") != "", "airports": airports, "keySaved": saved, "keyEnv": os.Getenv("AIRPLANES_API_KEY") != "", "config": c, "sources": status, "updated": at, "planes": planes, "events": events})
 }
 
 func (s *server) recordings(w http.ResponseWriter, r *http.Request) {

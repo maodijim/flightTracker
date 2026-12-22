@@ -29,6 +29,32 @@ func TestMonitoringUpgrade(t *testing.T) {
 	}
 }
 
+func TestAircraftMonitor(t *testing.T) {
+	c := Config{Areas: []Area{{Radius: 35}}, Flights: []string{"QQE525", "@06a1dd"}, Paused: []string{"QQE525"}}
+	if err := c.validate(); err != nil || c.Flights[1] != "@06A1DD" {
+		t.Fatalf("normalize: %v %v", c, err)
+	}
+	active := c.activeFlights()
+	if matchesTarget(active, Plane{Hex: "123abc", Flight: "QQE525"}) || !matchesTarget(active, Plane{Hex: "06a1dd"}) {
+		t.Fatal("paused callsign must be independent of the aircraft")
+	}
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hex/06a1dd" {
+			t.Errorf("unexpected lookup %s", r.URL.Path)
+		}
+		io.WriteString(w, `{"ac":[{"flight":"QQE612","hex":"06a1dd","lat":1,"lon":2},{"flight":"QQE525","hex":"123abc","lat":2,"lon":1}]}`)
+	}))
+	defer h.Close()
+	query := Config{Flights: active}
+	rows, err := (provider{base: h.URL + "/"}).collect(context.Background(), query, &requestPacer{})
+	if err != nil || len(rows) != 1 || rows[0].Flight != "QQE612" {
+		t.Fatalf("changed callsign: %v %v", rows, err)
+	}
+	if q := (&openSky{}).queries(query); len(q) != 1 || q[0].params.Get("icao24") != "06a1dd" {
+		t.Fatalf("direct OpenSky lookup: %v", q)
+	}
+}
+
 func TestMultiCollect(t *testing.T) {
 	paths := make(chan string, 8)
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

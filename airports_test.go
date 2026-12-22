@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestAirportSuggestions(t *testing.T) {
+	for _, q := range []string{" hkg ", "VHHH", "Hong Kong International"} {
+		rows := airportSuggestions(q)
+		if len(rows) == 0 || len(rows) > 8 || rows[0].IATA != "HKG" {
+			t.Fatalf("unexpected airport results for %q: %v", q, rows)
+		}
+		for _, a := range rows[1:] {
+			if a == rows[0] {
+				t.Fatal("duplicate airport")
+			}
+		}
+	}
+}
+
 func TestAirportRefreshData(t *testing.T) {
 	data, err := compactAirports(strings.NewReader("type,name,latitude_deg,longitude_deg,icao_code,iata_code\nlarge_airport,Test,22,113,VHHH,HKG\nclosed,Old,1,2,XXXX,XXX\n"))
 	if err != nil || data != "HKG,VHHH,Test,22,113\n" {

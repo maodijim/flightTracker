@@ -16,8 +16,10 @@ import (
 const enqueueBatch = positionInsert + `, emitted AS (` + eventInsert + ` RETURNING id,payload)
  INSERT INTO alert_queue(event_id,channel)
  SELECT e.id,h.channel FROM emitted e CROSS JOIN alert_hooks h CROSS JOIN tracker_config c
- WHERE CASE WHEN jsonb_array_length(c.settings->'Flights')>0 THEN (c.settings->'Flights') ? (e.payload->'Plane'->>'Flight')
- AND NOT (COALESCE(c.settings->'Paused','[]'::jsonb) ? (e.payload->'Plane'->>'Flight'))
+ WHERE CASE WHEN jsonb_array_length(c.settings->'Flights')>0 THEN EXISTS (
+ SELECT 1 FROM jsonb_array_elements_text(c.settings->'Flights') AS targets(key)
+ WHERE key IN (e.payload->'Plane'->>'Flight', '@'||upper(e.payload->'Plane'->>'Hex'))
+ AND NOT (COALESCE(c.settings->'Paused','[]'::jsonb) ? key))
  ELSE EXISTS(SELECT FROM jsonb_to_recordset(c.settings->'Areas') a("Lat" float8,"Lon" float8,"Radius" int)
  WHERE ST_DWithin(ST_SetSRID(ST_MakePoint(a."Lon",a."Lat"),4326)::geography,ST_SetSRID(ST_MakePoint((e.payload->'Plane'->>'Lon')::float8,(e.payload->'Plane'->>'Lat')::float8),4326)::geography,a."Radius"*1852)) END`
 

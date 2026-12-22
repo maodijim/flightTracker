@@ -6,7 +6,9 @@ English | [简体中文](README.zh-CN.md)
 
 You can search and replay flights recorded on your server or import daily archives from adsb.lol to explore earlier flights. [Get started with Docker Compose](#getting-started) using adsb.lol without an API key.
 
-![FlightTracker showing DAL335, its recorded path and nearby aircraft over San Francisco Bay](docs/dashboard.png)
+![Aircraft tracking for ADB0B4 flying as AAL491 over San Francisco Bay](docs/dashboard.png)
+
+Choose **Flight** to follow a callsign or **Aircraft** to follow the same airframe through callsign changes. The watchlist holds five targets in total. Enter a six-digit ICAO hex address or a registration. FlightTracker resolves registrations through ADSBDB. If the unofficial FR24 SDK cannot find a registration, the watchlist shows a warning and other providers continue tracking by hex.
 
 The map distinguishes planes, helicopters and balloons in live tracking, predictions and replay. Balloons stay upright. FlightTracker uses available aircraft type and ADS-B category data, recognizes `HBAL` callsigns such as `HBAL846`, and defaults to a plane when the type is unknown.
 
@@ -14,7 +16,9 @@ The map distinguishes planes, helicopters and balloons in live tracking, predict
 
 Hover over an airport for a 24-hour preview. Click or tap the marker to choose a range in hours or days, up to the event retention limit. Drag the slider to inspect any of 24 equal intervals in your device’s local time. **Peak** marks the interval with the most landings and takeoffs combined.
 
-![SFO in dark mode with recorded landings, takeoffs, distinct aircraft and a traffic chart](docs/airport-summary.png)
+Choose **Airport** and type at least two characters of a name, IATA code or ICAO code for suggestions. Expand **Flights** in the airport popup to search recorded movements by callsign, registration or hex. Select a row to open its flight details.
+
+![SFO activity chart and searchable list of recorded flights](docs/airport-summary.png)
 
 *SFO snapshot · Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).*
 
@@ -90,7 +94,7 @@ Open **API key** to manage adsb.lol, Airplanes.live, ADS-B Exchange, Flightradar
 
 FlightTracker stores the key in plain text in PostgreSQL. The API reports only whether a key is configured. Restrict access to the dashboard, database, and backups.
 
-Click **Polling** to set batch intervals. adsb.lol defaults to 180 seconds without a key or 12 with a key. Airplanes.live defaults to 12 seconds and OpenSky to 24. Saving the current default enables automatic switching for adsb.lol; other values remain fixed. On upgrade the old 12-second setting is treated as automatic. Check your quota: one area at 180 seconds costs 480 requests per day, before extra lookups. Positions expire after 60 seconds, so long intervals can leave gaps on the map. The browser refreshes every 12 seconds.
+Click **Polling** to set batch intervals. adsb.lol defaults to 180 seconds without a key or 12 with a key. Airplanes.live defaults to 12 seconds and OpenSky to 24. Saving the current default enables automatic switching for adsb.lol; other values remain fixed. On upgrade the old 12-second setting is treated as automatic. Check your quota: one area at 180 seconds costs 480 requests per day, before extra lookups. After 60 seconds, positions leave the live list and their icons fade. The map keeps icons for at least two minutes from the last observation, or longer if the shortest online polling interval exceeds two minutes. The browser refreshes every 12 seconds.
 
 Each adsb.lol and Airplanes.live batch queries each area and each missing tracked callsign. These queries share coordinates and callsigns with the providers. Check your account quotas and each provider's terms of use.
 

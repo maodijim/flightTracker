@@ -166,11 +166,17 @@ func (s *openSky) queries(c Config) []skyQuery {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, flight := range c.Flights {
+		if hex := aircraftHex(flight); hex != "" {
+			if !slices.Contains(ids["icao24"], hex) {
+				ids.Add("icao24", hex)
+			}
+			continue
+		}
 		p, ok := s.tracked[flight]
 		if !ok || s.expired(p, time.Now()) {
 			continue
 		}
-		if !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
+		if !slices.Contains(ids["icao24"], p.Hex) && !slices.ContainsFunc(c.Areas, func(a Area) bool { return insideArea(a, p) }) {
 			ids.Add("icao24", p.Hex)
 		}
 	}
@@ -306,7 +312,7 @@ func (s *openSky) collect(parent context.Context, c Config) ([]Plane, error) {
 		if status.Remaining != nil && *status.Remaining < q.cost {
 			continue
 		}
-		if ids := q.params["icao24"]; len(ids) > 0 && !s.trackingDue(ids, time.Now(), false) {
+		if ids := q.params["icao24"]; len(ids) > 0 && !s.trackingDue(ids, time.Now(), false) && !slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(c.Flights, aircraftKey(id)) }) {
 			continue
 		}
 		if spent > 0 {
@@ -426,7 +432,7 @@ func decodeSky(r io.Reader, q skyQuery, flights []string, now time.Time) ([]Plan
 			if !insideArea(*q.area, p) {
 				continue
 			}
-		} else if !slices.Contains(flights, flight) || !slices.Contains(q.params["icao24"], hex) {
+		} else if !matchesTarget(flights, p) || !slices.Contains(q.params["icao24"], hex) {
 			continue
 		}
 		if alt, ok := v[7].(float64); ok {

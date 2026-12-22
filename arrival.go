@@ -86,19 +86,28 @@ func (a approach) status(now time.Time, enabled bool) string {
 
 // Called with s.mu held, or before the collector starts.
 func (s *server) observeFlight(p Plane) {
-	at, ok := s.seen[p.Flight]
+	for _, key := range []string{p.Flight, aircraftKey(p.Hex)} {
+		s.observeTarget(key, p)
+	}
+}
+
+func (s *server) observeTarget(key string, p Plane) {
+	at, ok := s.seen[key]
 	if !ok || !p.At.After(at) {
 		return
 	}
 	if s.fallback.tracks == nil {
 		s.fallback.tracks = make(map[string]approach)
 	}
-	prev := s.fallback.tracks[p.Flight].last
+	prev := s.fallback.tracks[key].last
 	if prev.Hex == p.Hex && p.Reg == "" && p.At.Sub(prev.At) < recoveryLimit {
 		p.Reg = prev.Reg
 	}
-	s.fallback.tracks[p.Flight] = classifyApproach(prev, p)
-	s.seen[p.Flight] = p.At
+	s.fallback.tracks[key] = classifyApproach(prev, p)
+	if s.fallback.missingReg[key] && sdkRegistration.MatchString(strings.ToUpper(strings.TrimSpace(p.Reg))) {
+		delete(s.fallback.missingReg, key)
+	}
+	s.seen[key] = p.At
 }
 
 func (s *server) restorePosition(p Plane) {
@@ -106,15 +115,17 @@ func (s *server) restorePosition(p Plane) {
 		return
 	}
 	// Replace the startup timestamp only for flights with retained positions.
-	if _, tracked := s.seen[p.Flight]; tracked && s.fallback.tracks[p.Flight].last.At.IsZero() {
-		s.seen[p.Flight] = time.Time{}
+	for _, key := range []string{p.Flight, aircraftKey(p.Hex)} {
+		if _, tracked := s.seen[key]; tracked && s.fallback.tracks[key].last.At.IsZero() {
+			s.seen[key] = time.Time{}
+		}
 	}
 	s.observeFlight(p)
 }
 
 func (s *server) restoreApproaches(ctx context.Context) error {
 	rows, err := s.db.Query(ctx, `SELECT p.aircraft FROM unnest($1::text[]) AS f(flight)
-	 CROSS JOIN LATERAL (SELECT aircraft, observed FROM positions WHERE aircraft->>'Flight'=f.flight
+	 CROSS JOIN LATERAL (SELECT aircraft, observed FROM positions WHERE (aircraft->>'Flight'=f.flight OR hex=lower(substring(f.flight from '^@(.+)$')))
 	 AND observed>now()-(SELECT positions FROM retention)*interval '24 hours' ORDER BY observed DESC LIMIT 2) p ORDER BY p.observed`, s.config.activeFlights())
 	if err != nil {
 		return err
@@ -248,7 +259,7 @@ func (s *server) collectTracking(ctx context.Context, c Config, rule sourcePolic
 				break
 			}
 		}
-		if !matched && (slices.Contains(c.Flights, p.Flight) || slices.ContainsFunc(c.Areas, func(area Area) bool { return insideArea(area, p) })) {
+		if !matched && (matchesTarget(c.Flights, p) || slices.ContainsFunc(c.Areas, func(area Area) bool { return insideArea(area, p) })) {
 			out = append(out, p)
 		}
 	}

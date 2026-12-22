@@ -32,7 +32,8 @@ func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.Flight != "" {
-		if !slices.Contains(s.config.activeFlights(), input.Flight) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 {
+		if !slices.Contains(s.config.activeFlights(), input.Flight) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 ||
+			(aircraftHex(input.Flight) != "" && aircraftHex(input.Flight) != input.Hex) {
 			http.Error(w, "Invalid focus", 400)
 			return
 		}
@@ -86,7 +87,7 @@ func (s *server) includeFocus(c Config, targets map[string]string) Config {
 	focused := []Area{}
 	for rows.Next() {
 		var p Plane
-		if rows.Scan(&p) != nil || targets[p.Flight] != p.Hex || coversFocus(c.Areas, p) || math.Abs(p.Lat) > 85 {
+		if rows.Scan(&p) != nil || (targets[p.Flight] != p.Hex && targets[aircraftKey(p.Hex)] != p.Hex) || coversFocus(c.Areas, p) || math.Abs(p.Lat) > 85 {
 			continue
 		}
 		focused = append(focused, Area{Lat: p.Lat, Lon: p.Lon, Radius: focusRadius})

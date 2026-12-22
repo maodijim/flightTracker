@@ -142,20 +142,25 @@ func (s *smartCache) run(ctx context.Context, r sourcePolicy, c Config, fetch fu
 		}
 	}
 	for _, p := range rows {
-		if p.Flight == "" || p.At.IsZero() {
+		if p.At.IsZero() {
 			continue
 		}
-		h := s.flights[p.Flight]
-		if p.At.Before(h.fix) {
-			continue
+		for _, key := range []string{p.Flight, aircraftKey(p.Hex)} {
+			if key == "" || key == "@" {
+				continue
+			}
+			h := s.flights[key]
+			if p.At.Before(h.fix) {
+				continue
+			}
+			if p.Ground == nil || !*p.Ground || p.Speed == nil || *p.Speed >= 1 {
+				h.since = time.Time{}
+			} else if h.since.IsZero() || h.hex != p.Hex {
+				h.since = p.At
+			}
+			h.at, h.fix, h.hex = time.Now(), p.At, p.Hex
+			s.flights[key] = h
 		}
-		if p.Ground == nil || !*p.Ground || p.Speed == nil || *p.Speed >= 1 {
-			h.since = time.Time{}
-		} else if h.since.IsZero() || h.hex != p.Hex {
-			h.since = p.At
-		}
-		h.at, h.fix, h.hex = time.Now(), p.At, p.Hex
-		s.flights[p.Flight] = h
 	}
 	return rows, err
 }

@@ -66,6 +66,7 @@ async function processTrace(blob, hex, job) {
       date ||= new Date(d.timestamp * 1000).toISOString().slice(0, 10);
       if (
         job.scope === "tracked" &&
+        !job.flights.includes("@" + hex.toUpperCase()) &&
         !d.trace.some((p) =>
           job.flights.includes(p[8]?.flight?.trim().toUpperCase()),
         )
