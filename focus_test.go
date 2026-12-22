@@ -20,6 +20,9 @@ func TestFocusLease(t *testing.T) {
 		s.focus(w, httptest.NewRequest("POST", "/api/focus", strings.NewReader(`{"Tab":"test-tab","Hex":"abc123","Flight":"`+flight+`"}`)))
 		return w.Code
 	}
+	if send("@ABC456") != 400 || send("@ABC123") != 204 || s.focusTargets(time.Now())["@ABC123"] != "abc123" || len(s.config.Flights) != 1 {
+		t.Fatal("invalid temporary focus")
+	}
 	if send("CPA100") != 400 || send("EVA802") != 204 || s.focusTargets(time.Now())["EVA802"] != "abc123" {
 		t.Fatal("invalid focus registration")
 	}

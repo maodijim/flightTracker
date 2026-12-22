@@ -16,6 +16,13 @@ type focusLease struct {
 	Until       time.Time
 }
 
+func (c Config) allowsFocus(key, hex string) bool {
+	if slices.Contains(c.Flights, key) {
+		return !slices.Contains(c.Paused, key)
+	}
+	return key == aircraftKey(hex)
+}
+
 // A tab renews its focus while visible. Abandoned tabs expire automatically.
 func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 	var input struct{ Tab, Flight, Hex string }
@@ -32,7 +39,7 @@ func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.Flight != "" {
-		if !slices.Contains(s.config.activeFlights(), input.Flight) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 ||
+		if !s.config.allowsFocus(input.Flight, input.Hex) || !hexPattern.MatchString(input.Hex) || len(s.focused) >= 64 ||
 			(aircraftHex(input.Flight) != "" && aircraftHex(input.Flight) != input.Hex) {
 			http.Error(w, "Invalid focus", 400)
 			return
@@ -48,7 +55,7 @@ func (s *server) focus(w http.ResponseWriter, r *http.Request) {
 func (s *server) focusTargets(now time.Time) map[string]string {
 	targets := map[string]string{}
 	for _, f := range s.focused {
-		if now.Before(f.Until) && slices.Contains(s.config.activeFlights(), f.Flight) {
+		if now.Before(f.Until) && s.config.allowsFocus(f.Flight, f.Hex) {
 			targets[f.Flight] = f.Hex
 		}
 	}
@@ -88,6 +95,9 @@ func (s *server) includeFocus(c Config, targets map[string]string) Config {
 	for rows.Next() {
 		var p Plane
 		if rows.Scan(&p) != nil || (targets[p.Flight] != p.Hex && targets[aircraftKey(p.Hex)] != p.Hex) || coversFocus(c.Areas, p) || math.Abs(p.Lat) > 85 {
+			continue
+		}
+		if matchesTarget(c.Paused, p) && !matchesTarget(c.activeFlights(), p) {
 			continue
 		}
 		focused = append(focused, Area{Lat: p.Lat, Lon: p.Lon, Radius: focusRadius})

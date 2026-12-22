@@ -296,7 +296,8 @@ function trackedKey(p, c = config) {
 }
 function focusedPlane() {
   if (playback) return null;
-  if (!selected || !trackedKey(selected)) return null;
+  if (!selected || !config || !/^[a-f0-9]{6}$/.test(selected.Hex)) return null;
+  if (!trackedKey(selected) && config.Paused?.some(key => matchesTarget(key, selected))) return null;
   return planes.find(
     (p) =>
       p.Hex === selected.Hex &&
@@ -306,13 +307,14 @@ function focusedPlane() {
 }
 function syncFocus(renew = false) {
   const p = document.hidden ? null : focusedPlane();
-  const key = p ? `${trackedKey(p)}:${p.Hex}` : "";
+  const flight = p && (trackedKey(p) || aircraftKey(p));
+  const key = p ? `${flight}:${p.Hex}` : "";
   const changed = key !== focusKey;
   if (!changed && (!renew || !key)) return;
   focusKey = key;
   const body = JSON.stringify({
     Tab: focusTab,
-    Flight: p && trackedKey(p),
+    Flight: flight,
     Hex: p?.Hex,
   });
   focusQueue = focusQueue
