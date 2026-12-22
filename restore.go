@@ -12,15 +12,13 @@ import (
 	"time"
 )
 
-var restoreSlot = make(chan struct{}, 1)
-
 func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	mode := q.Get("mode")
 	selected := map[string]bool{}
 	for _, group := range q["include"] {
 		switch group {
-		case "positions", "events", "daily_traces", "metadata", "settings":
+		case "positions", "events", "daily_traces", "metadata", "settings", "credentials":
 			selected[group] = true
 		default:
 			http.Error(w, "Unknown selection", 400)
@@ -32,46 +30,69 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	select {
-	case restoreSlot <- struct{}{}:
-		defer func() { <-restoreSlot }()
+	case backupSlot <- struct{}{}:
+		defer func() { <-backupSlot }()
 	default:
 		http.Error(w, "Restore in progress", 409)
 		return
 	}
-	deadline := time.Now().Add(time.Hour)
+	if selected["credentials"] && !credentialAccess(w, r) {
+		return
+	}
+	deadline := time.Now().Add(backupTimeout)
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(deadline)
 	_ = controller.SetWriteDeadline(deadline)
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	f, err := os.CreateTemp("", "flighttracker-*.zip")
+	f, err := createArchiveTemp("flighttracker-")
 	if err != nil {
 		http.Error(w, "Temporary storage unavailable", 500)
 		return
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, 4<<30))
+	dst := temporaryWriter(f)
+	if err := dst.check(max(0, r.ContentLength)); err != nil {
+		if !storageError(w, err) {
+			http.Error(w, "Cannot check temporary space", 500)
+		}
+		return
+	}
+	n, err := io.Copy(dst, r.Body)
 	if err != nil {
-		http.Error(w, "Upload failed (4 GiB limit)", 400)
+		if !storageError(w, err) {
+			http.Error(w, "Upload failed", 400)
+		}
 		return
 	}
 	z, err := zip.NewReader(f, n)
-	if err != nil || len(z.File) != len(backupFiles) {
+	if err != nil || len(z.File) < len(backupFiles) || len(z.File) > len(backupFiles)+1 {
 		http.Error(w, "Invalid backup", 400)
 		return
 	}
 	files := map[string]*zip.File{}
-	remaining := uint64(32 << 30)
 	for _, entry := range z.File {
-		if entry.UncompressedSize64 > remaining || files[entry.Name] != nil {
+		if files[entry.Name] != nil {
 			http.Error(w, "Invalid backup", 400)
 			return
 		}
-		remaining -= entry.UncompressedSize64
 		files[entry.Name] = entry
 	}
-	result, err := s.restoreData(ctx, files, selected, mode == "replace")
+	if len(files) > len(backupFiles) && files[credentialEntry] == nil {
+		http.Error(w, "Invalid backup", 400)
+		return
+	}
+	job := &restoreJob{token: r.Header.Get("X-Restore-ID")}
+	for _, file := range backupFiles {
+		if entry := files[file.name+".csv"]; entry != nil && selected[restoreGroup(file.name)] {
+			job.total += entry.UncompressedSize64
+		}
+	}
+	job.phase.Store("preparing")
+	activeRestore.Store(job)
+	defer activeRestore.Store(nil)
+	result, err := s.restoreData(ctx, files, selected, mode == "replace", job)
 	if err != nil {
 		log.Printf("restore failed: %v", err)
 		http.Error(w, "Cannot restore backup", 422)
@@ -82,13 +103,22 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 
 type restoreCounts struct{ Imported, Skipped int64 }
 
-func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, selected map[string]bool, replace bool) (restoreCounts, error) {
+func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, selected map[string]bool, replace bool, job *restoreJob) (restoreCounts, error) {
 	var result restoreCounts
+	// Follow the same lock order as configuration updates on one-connection pools.
+	if selected["settings"] || selected["credentials"] {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer tx.Rollback(ctx)
+	var pglite bool
+	if err := tx.QueryRow(ctx, `SELECT version() LIKE '%PGlite%'`).Scan(&pglite); err != nil {
+		return result, err
+	}
 	// Only identifiers from the export allowlist are interpolated into SQL.
 	for _, file := range backupFiles {
 		name, cols := file.name, file.columns
@@ -96,31 +126,35 @@ func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, se
 		if entry == nil {
 			return result, errors.New("missing backup file")
 		}
-		group := name
-		switch name {
-		case "tracker_config", "retention", "web_search":
-			group = "settings"
-		case "aircraft_metadata", "route_checks":
-			group = "metadata"
-		}
+		group := restoreGroup(name)
 		if !selected[group] {
+			continue
+		}
+		job.phase.Store(group)
+		if pglite && group != "settings" && name != "events" {
+			if replace {
+				if _, err = tx.Exec(ctx, "DELETE FROM "+name); err != nil {
+					return result, err
+				}
+			}
+			n, inserted, err := job.insertBackupRows(ctx, tx, entry, name, cols, true, !replace)
+			if err != nil {
+				return result, err
+			}
+			result.Imported += inserted
+			result.Skipped += n - inserted
 			continue
 		}
 		stage := "restore_" + name
 		if _, err = tx.Exec(ctx, "CREATE TEMP TABLE "+stage+" ON COMMIT DROP AS SELECT "+cols+" FROM "+name+" WITH NO DATA"); err != nil {
 			return result, err
 		}
-		reader, err := entry.Open()
-		if err != nil {
-			return result, err
-		}
-		tag, err := tx.Conn().PgConn().CopyFrom(ctx, reader, "COPY "+stage+" FROM STDIN WITH (FORMAT csv, HEADER MATCH)")
-		reader.Close()
+		n, err := job.loadBackupRows(ctx, tx, entry, stage, cols, pglite)
 		if err != nil {
 			return result, err
 		}
 		if group == "settings" {
-			if tag.RowsAffected() != 1 {
+			if n != 1 {
 				return result, errors.New("invalid settings count")
 			}
 			continue
@@ -144,15 +178,29 @@ func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, se
 		if !replace {
 			query += " ON CONFLICT DO NOTHING"
 		}
-		inserted, err := tx.Exec(ctx, query)
+		tag, err := tx.Exec(ctx, query)
 		if err != nil {
 			return result, err
 		}
-		result.Imported += inserted.RowsAffected()
-		result.Skipped += tag.RowsAffected() - inserted.RowsAffected()
+		result.Imported += tag.RowsAffected()
+		result.Skipped += n - tag.RowsAffected()
 	}
+	var creds *savedCredentials
+	if selected["credentials"] {
+		job.phase.Store("credentials")
+		creds, err = restoreCredentials(ctx, tx, files[credentialEntry])
+		if err != nil {
+			return result, err
+		}
+		result.Imported++
+	}
+	job.phase.Store("finalizing")
 	if !selected["settings"] {
-		return result, tx.Commit(ctx)
+		if err = tx.Commit(ctx); err != nil {
+			return result, err
+		}
+		s.applyCredentials(creds)
+		return result, nil
 	}
 	var c Config
 	var p intervals
@@ -174,8 +222,6 @@ func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, se
 			return result, errors.New("invalid retention or search settings")
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	c.Revision = s.config.Revision + 1
 	if _, err = tx.Exec(ctx, `UPDATE tracker_config SET settings=$1,polling=$2,source_rules=$3,adsb_auto=$4 WHERE id`, c, p, rules, auto); err != nil {
 		return result, err
@@ -183,6 +229,7 @@ func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, se
 	if err = tx.Commit(ctx); err != nil {
 		return result, err
 	}
+	s.applyCredentials(creds)
 	if auto {
 		p.ADSB = s.adsbDefault()
 	}

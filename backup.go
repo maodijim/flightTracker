@@ -2,10 +2,17 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,42 +31,350 @@ var backupFiles = []struct{ name, columns string }{
 	{"daily_traces", "id,hex,day,summaries,payload,imported_at"},
 }
 
-func writeBackup(dst io.Writer, copyCSV func(io.Writer, string) error) error {
+func writeBackup(dst io.Writer, copyCSV func(io.Writer, string) error, secrets ...[]byte) error {
 	z := zip.NewWriter(dst)
+	if len(secrets) > 0 && len(secrets[0]) > 0 {
+		entry, err := z.Create(credentialEntry)
+		if err != nil {
+			return err
+		}
+		if _, err = entry.Write(secrets[0]); err != nil {
+			return err
+		}
+	}
 	for _, file := range backupFiles {
 		entry, err := z.Create(file.name + ".csv")
 		if err != nil {
 			return err
 		}
-		query := "COPY (SELECT " + file.columns + " FROM " + file.name + ") TO STDOUT WITH (FORMAT csv, HEADER)"
-		if err := copyCSV(entry, query); err != nil {
-			return err // Never finalize an incomplete archive.
+		if _, err := io.WriteString(entry, file.columns+"\n"); err != nil {
+			return err
+		}
+		if err := copyCSV(entry, "SELECT "+file.columns+" FROM "+file.name); err != nil {
+			return fmt.Errorf("%s: %w", file.name, err)
 		}
 	}
 	return z.Close()
 }
 
-func (s *server) backup(w http.ResponseWriter, r *http.Request) {
-	deadline := time.Now().Add(time.Hour)
-	ctx, cancel := context.WithDeadline(r.Context(), deadline)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		http.Error(w, "Backup unavailable", http.StatusServiceUnavailable)
+var backupSlot = make(chan struct{}, 1)
+
+type backupJob struct {
+	credentials    bool
+	result         atomic.Pointer[backupResult]
+	estimate       atomic.Int64
+	token          string
+	total, written atomic.Int64
+}
+
+type backupResult struct {
+	URL   string `json:"url,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Error int    `json:"error,omitempty"`
+}
+
+var activeBackup atomic.Pointer[backupJob]
+
+func backupProgress(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	job := activeBackup.Load()
+	if job == nil || job.token == "" || job.token != r.URL.Query().Get("download") {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	defer tx.Rollback(ctx)
-	// Large history exports can exceed the normal API write timeout.
+	if result := job.result.Load(); result != nil {
+		if result.URL != "" {
+			downloads.Lock()
+			valid := downloads.current != nil && downloads.current.url() == result.URL
+			downloads.Unlock()
+			if !valid {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		reply(w, result)
+		return
+	}
+	reply(w, map[string]int64{"total": job.total.Load(), "written": job.written.Load(), "estimatedBytes": job.estimate.Load()})
+}
+
+func (s *server) backup(w http.ResponseWriter, r *http.Request) {
+	credentials := r.URL.Query().Get("credentials") == "1"
+	if credentials && !credentialAccess(w, r) {
+		return
+	}
+	async := r.URL.Query().Get("prepare") == "async"
+	token := r.URL.Query().Get("download")
+	if async && (len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "") {
+		http.Error(w, "Invalid job identifier", 400)
+		return
+	}
+	select {
+	case backupSlot <- struct{}{}:
+	default:
+		http.Error(w, "Backup already in progress", http.StatusConflict)
+		return
+	}
+	downloads.Lock()
+	if old := downloads.current; old != nil {
+		old.retire()
+	}
+	downloads.Unlock()
+	job := &backupJob{token: token, credentials: credentials}
+	activeBackup.Store(job)
+	if async {
+		go s.packBackup(job)
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	defer func() { <-backupSlot }()
+	defer activeBackup.Store(nil)
+	deadline := time.Now().Add(backupTimeout)
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+	f, err := createArchiveTemp("flighttracker-export-")
+	if err != nil {
+		log.Printf("backup storage: %v", err)
+		http.Error(w, "Backup temporary storage unavailable", http.StatusInsufficientStorage)
+		return
+	}
+	defer os.Remove(f.Name())
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	started := time.Now().UTC()
+	if err := s.exportSnapshot(ctx, temporaryWriter(f), job); err != nil {
+		log.Printf("backup generation: %v", err)
+		if storageError(w, err) {
+			return
+		}
+		http.Error(w, "Backup failed. Check server logs and temporary disk space.", http.StatusInternalServerError)
+		return
+	}
+	name := "flighttracker-" + started.Format("20060102T150405Z") + ".zip"
+	if r.URL.Query().Get("prepare") == "1" {
+		url, err := publishBackup(f, name)
+		if err != nil {
+			http.Error(w, "Cannot prepare download", 500)
+			return
+		}
+		f = nil // The download handler now owns the open file.
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, map[string]string{"url": url, "name": name})
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="flighttracker-`+time.Now().UTC().Format("20060102T150405Z")+`.zip"`)
-	err = writeBackup(w, func(dst io.Writer, query string) error {
-		_, err := tx.Conn().PgConn().CopyTo(ctx, dst, query)
-		return err
-	})
-	if err != nil {
-		log.Printf("backup interrupted: %v", err)
-		panic(http.ErrAbortHandler) // Signal a failed download even after headers were sent.
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	// Signal the native download without buffering a multi-GB ZIP in JavaScript.
+	if token := r.URL.Query().Get("download"); len(token) == 32 && strings.Trim(token, "0123456789abcdef") == "" {
+		http.SetCookie(w, &http.Cookie{Name: "backupReady", Value: token, Path: "/", MaxAge: 120, SameSite: http.SameSiteStrictMode})
 	}
+	http.ServeContent(w, r, name, started, f)
+}
+
+// A browser disconnect only stops progress polling. The worker owns the slot
+// and publishes an immutable result for the browser that started this job.
+func (s *server) packBackup(job *backupJob) {
+	defer func() { <-backupSlot }()
+	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
+	defer cancel()
+	result := &backupResult{Error: 500}
+	defer job.result.Store(result)
+	f, err := createArchiveTemp("flighttracker-export-")
+	if err != nil {
+		log.Printf("backup storage: %v", err)
+		result.Error = 507
+		return
+	}
+	defer os.Remove(f.Name())
+	name := "flighttracker-" + time.Now().UTC().Format("20060102T150405Z") + ".zip"
+	err = s.exportSnapshot(ctx, temporaryWriter(f), job)
+	if err == nil {
+		result.URL, err = publishBackup(f, name)
+		if err == nil {
+			result.Name = name
+			result.Error = 0
+			return
+		}
+	}
+	f.Close()
+	log.Printf("backup generation: %v", err)
+	switch {
+	case errors.Is(err, errBackupSpace), errors.Is(err, syscall.ENOSPC):
+		result.Error = 507
+	}
+}
+
+func (s *server) exportSnapshot(ctx context.Context, dst *backupWriter, job *backupJob) error {
+	var db interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	} = s.db
+	var tx pgx.Tx
+	if s.db.Config().MaxConns > 1 {
+		var err error
+		tx, err = s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		db = tx
+	}
+	// Include TOAST storage, exclude indexes. Compression and CSV expansion vary,
+	// so budget 25% extra and continue checking actual space throughout the write.
+	var sizes []string
+	for _, file := range backupFiles {
+		sizes = append(sizes, "pg_table_size('"+file.name+"')")
+	}
+	var size int64
+	if err := db.QueryRow(ctx, "SELECT "+strings.Join(sizes, " + ")).Scan(&size); err != nil {
+		return fmt.Errorf("estimate backup: %w", err)
+	}
+	estimate := size + size/4 + 1<<20
+	job.estimate.Store(estimate)
+	if err := dst.check(estimate); err != nil {
+		return err
+	}
+	// With a single connection the initial counts are a progress estimate.
+	if job.token != "" {
+		var counts []string
+		for _, file := range backupFiles {
+			counts = append(counts, "(SELECT count(*) FROM "+file.name+")")
+		}
+		var total int64
+		if err := db.QueryRow(ctx, "SELECT "+strings.Join(counts, " + ")).Scan(&total); err != nil {
+			return fmt.Errorf("count backup rows: %w", err)
+		}
+		job.total.Store(total)
+	}
+	var secrets []byte
+	if job.credentials {
+		var err error
+		secrets, err = sealCredentials(ctx, db)
+		if err != nil {
+			return err
+		}
+	}
+	if tx == nil {
+		return writeBackup(dst, func(out io.Writer, query string) error {
+			return s.exportPages(ctx, out, query, job)
+		}, secrets)
+	}
+	return writeBackup(dst, func(dst io.Writer, query string) error {
+		// Bound each response for database bridges that buffer whole results.
+		if _, err := tx.Exec(ctx, "DECLARE backup_rows NO SCROLL CURSOR FOR "+query); err != nil {
+			return err
+		}
+		batch := 1024
+		if strings.HasSuffix(query, " FROM daily_traces") {
+			batch = 16
+		}
+		fetch := fmt.Sprintf("FETCH FORWARD %d FROM backup_rows", batch)
+		var line bytes.Buffer
+		for {
+			rows, err := tx.Query(ctx, fetch, pgx.QueryExecModeExec)
+			if err != nil {
+				return err
+			}
+			count := 0
+			for rows.Next() {
+				line.Reset()
+				writeCSVRow(&line, rows.RawValues())
+				if _, err := dst.Write(line.Bytes()); err != nil {
+					rows.Close()
+					return err
+				}
+				count++
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			job.written.Add(int64(count))
+			if count < batch {
+				break
+			}
+		}
+		_, err := tx.Exec(ctx, "CLOSE backup_rows")
+		return err
+	}, secrets)
+}
+
+// A single-connection pool must also serve the dashboard and collector. Read
+// descending primary-key pages so new increasing IDs cannot prolong the export.
+// Each page has its own snapshot; close the rows before doing ZIP compression.
+func (s *server) exportPages(ctx context.Context, dst io.Writer, query string, job *backupJob) error {
+	projection, table, _ := strings.Cut(strings.TrimPrefix(query, "SELECT "), " FROM ")
+	key, _, _ := strings.Cut(projection, ",")
+	order, before := key+" DESC", key+" < $1"
+	batch := 512
+	switch table {
+	case "positions":
+		order, before = "hex DESC, observed DESC", "(hex,observed) < ($1,$2)"
+	case "daily_traces":
+		batch = 8
+	}
+	suffix := fmt.Sprintf(" ORDER BY %s LIMIT %d", order, batch)
+	var page bytes.Buffer
+	var args []any
+	for {
+		stmt := query
+		if len(args) > 0 {
+			stmt += " WHERE " + before
+		}
+		rows, err := s.db.Query(ctx, stmt+suffix, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
+		if err != nil {
+			return err
+		}
+		page.Reset()
+		count := 0
+		for rows.Next() {
+			values := rows.RawValues()
+			writeCSVRow(&page, values)
+			count++
+			if count == batch {
+				args = []any{string(values[0])}
+				if table == "positions" {
+					args = append(args, string(values[1]))
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if _, err := page.WriteTo(dst); err != nil {
+			return err
+		}
+		job.written.Add(int64(count))
+		if count < batch {
+			return nil
+		}
+	}
+}
+
+// PostgreSQL CSV distinguishes an unquoted NULL from a quoted empty string.
+func writeCSVRow(line *bytes.Buffer, values [][]byte) {
+	for i, v := range values {
+		if i > 0 {
+			line.WriteByte(',')
+		}
+		if v == nil {
+			continue
+		}
+		line.WriteByte('"')
+		for {
+			j := bytes.IndexByte(v, '"')
+			if j < 0 {
+				break
+			}
+			line.Write(v[:j+1])
+			line.WriteByte('"')
+			v = v[j+1:]
+		}
+		line.Write(v)
+		line.WriteByte('"')
+	}
+	line.WriteByte('\n')
 }

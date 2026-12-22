@@ -1,9 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -38,17 +42,129 @@ func TestRestoreRoundTrip(t *testing.T) {
 	exec("CREATE SCHEMA " + ns)
 	defer exec("DROP SCHEMA " + ns + " CASCADE")
 	exec(schema)
+	t.Run("persistent backup token", func(t *testing.T) {
+		t.Setenv("BACKUP_ADMIN_TOKEN", "")
+		generated, err := backupToken(ctx, db, true)
+		if err != nil || len(generated) != 64 {
+			t.Fatal("token generation failed", err)
+		}
+		const override = "test-only-override-01234567890123456789"
+		t.Setenv("BACKUP_ADMIN_TOKEN", override)
+		if value, err := backupToken(ctx, db, true); err != nil || value != override {
+			t.Fatal("override failed", err)
+		}
+		t.Setenv("BACKUP_ADMIN_TOKEN", "")
+		for _, initialize := range []bool{false, true} {
+			if value, err := backupToken(ctx, db, initialize); err != nil || value != generated {
+				t.Fatal("generated token changed", err)
+			}
+		}
+	})
 	exec(`INSERT INTO tracker_config(id,settings) VALUES(true,'{"Areas":[{"Radius":5}],"Flights":[]}');
  INSERT INTO events(observed,payload) VALUES(now(),'{}');
  INSERT INTO positions VALUES('a',now(),'POINT(1 2)','{}');
  INSERT INTO daily_traces(hex,day,summaries,payload) VALUES('a',current_date,'[]','\x00ff')`)
 	s := &server{db: db}
+	t.Run("single connection available while writing pages", func(t *testing.T) {
+		single := cfg.Copy()
+		single.MaxConns = 1
+		pool, err := pgxpool.NewWithConfig(ctx, single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		exec(`INSERT INTO positions SELECT 'b',now()+i*interval '1 second','POINT(1 2)','{}' FROM generate_series(1,1024) i`)
+		defer exec(`DELETE FROM positions WHERE hex='b'`)
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		job := new(backupJob)
+		go func() {
+			err := (&server{db: pool}).exportPages(ctx, writer, "SELECT hex,observed,point,aircraft FROM positions", job)
+			writer.CloseWithError(err)
+		}()
+		if _, err := io.ReadFull(reader, make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
+		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(probe); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(io.Discard, reader); err != nil {
+			t.Fatal(err)
+		}
+		if job.written.Load() != 1025 {
+			t.Fatal(job.written.Load())
+		}
+	})
+	server := httptest.NewServer(http.HandlerFunc(s.backup))
+	defer server.Close()
 	export := func() []byte {
-		w := httptest.NewRecorder()
-		s.backup(w, httptest.NewRequest("POST", "/", nil))
-		return w.Body.Bytes()
+		res, err := server.Client().Post(server.URL, "application/x-www-form-urlencoded", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != 200 || res.ContentLength != int64(len(data)) || res.Header.Get("Content-Type") != "application/zip" {
+			t.Fatalf("download: %v, %v, %d bytes, %v", res.Status, res.Header, len(data), err)
+		}
+		return data
 	}
 	data := export()
+	t.Run("optional encrypted credentials", func(t *testing.T) {
+		const token = "test-token-012345678901234567890123456789"
+		t.Setenv("BACKUP_ADMIN_TOKEN", token)
+		exec(`UPDATE tracker_config SET adsb_key='test-secret'; UPDATE web_search SET token='test-search'`)
+		r := httptest.NewRequest("POST", "/?credentials=1", nil)
+		w := httptest.NewRecorder()
+		s.backup(w, r)
+		if w.Code != 403 {
+			t.Fatal(w.Code)
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		w = httptest.NewRecorder()
+		s.backup(w, r)
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		for _, item := range []struct {
+			data      []byte
+			encrypted bool
+		}{{export(), false}, {w.Body.Bytes(), true}} {
+			z, err := zip.NewReader(bytes.NewReader(item.data), int64(len(item.data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, f := range z.File {
+				if f.Name == credentialEntry {
+					found = true
+				}
+				in, err := f.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := io.ReadAll(in)
+				in.Close()
+				if err != nil || bytes.Contains(b, []byte("test-secret")) || bytes.Contains(b, []byte("test-search")) {
+					t.Fatal(f.Name, err)
+				}
+			}
+			if found != item.encrypted {
+				t.Fatal("unexpected credential entry")
+			}
+		}
+		exec(`UPDATE tracker_config SET adsb_key='other'`)
+		r = httptest.NewRequest("POST", "/?include=credentials&mode=merge", bytes.NewReader(w.Body.Bytes()))
+		r.Header.Set("Content-Type", "application/zip")
+		r.Header.Set("Authorization", "Bearer "+token)
+		out := httptest.NewRecorder()
+		s.restoreBackup(out, r)
+		if out.Code != 200 || s.adsbKey != "test-secret" {
+			t.Fatal(out.Code)
+		}
+	})
 	restore := func(mode string, want int) restoreCounts {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/?include=settings&include=positions&include=events&include=daily_traces&include=metadata&mode="+mode, bytes.NewReader(data))

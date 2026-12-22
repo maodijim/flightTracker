@@ -25,6 +25,7 @@ services:
       PGUSER: tracker
       PGPASSWORD: ${POSTGRES_PASSWORD:-tracker_local}
       PGDATABASE: tracker
+      BACKUP_ADMIN_TOKEN: ${BACKUP_ADMIN_TOKEN:-}
       PGSSLMODE: disable
       ADSB_LOL_API_KEY: ${ADSB_LOL_API_KEY:-}
       AIRPLANES_API_KEY: ${AIRPLANES_API_KEY:-}

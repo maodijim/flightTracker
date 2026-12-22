@@ -70,7 +70,24 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	if len(os.Args) == 2 && os.Args[1] == "backup-token" {
+		token, err := backupToken(ctx, db, false)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := os.Stdout.WriteString(token + "\n"); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if _, err = db.Exec(ctx, schema); err != nil {
+		log.Fatal(err)
+	}
+	token, err := backupToken(ctx, db, true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.Setenv("BACKUP_ADMIN_TOKEN", token); err != nil {
 		log.Fatal(err)
 	}
 	s := &server{db: db, config: Config{Areas: []Area{{Lat: 22.308, Lon: 113.918, Radius: 35}}, Flights: []string{}}}
@@ -138,7 +155,10 @@ func main() {
 	mux.HandleFunc("GET /api/registration/{registration}", metadata)
 	mux.HandleFunc("GET /api/retention", s.retention)
 	mux.HandleFunc("POST /api/backup", s.backup)
+	mux.HandleFunc("GET /api/backup/progress", backupProgress)
+	mux.HandleFunc("GET /api/backup/download/{key}/{name}", downloadBackup)
 	mux.HandleFunc("POST /api/restore", s.restoreBackup)
+	mux.HandleFunc("GET /api/restore/progress", restoreProgress)
 	mux.HandleFunc("PUT /api/retention", s.retention)
 	mux.HandleFunc("POST /api/imports/{hex}", s.uploadTrace)
 	mux.HandleFunc("POST /api/imports", s.uploadBatch)

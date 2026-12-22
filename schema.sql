@@ -1,4 +1,7 @@
 CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE TABLE IF NOT EXISTS backup_admin (
+ id boolean PRIMARY KEY CHECK(id), token text NOT NULL CHECK(length(token)=64)
+);
 CREATE TABLE IF NOT EXISTS web_search(id boolean PRIMARY KEY CHECK(id),token text DEFAULT '' NOT NULL,cap int DEFAULT 0 NOT NULL,used int DEFAULT 0 NOT NULL,day date);
 INSERT INTO web_search(id) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS route_checks(leg text PRIMARY KEY, result jsonb NOT NULL, manual boolean NOT NULL, checked timestamptz DEFAULT now());

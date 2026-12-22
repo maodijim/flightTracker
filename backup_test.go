@@ -33,7 +33,7 @@ func TestBackupArchive(t *testing.T) {
 		}
 		data, err := io.ReadAll(f)
 		f.Close()
-		if err != nil || string(data) != "example\n" {
+		if err != nil || !strings.HasSuffix(string(data), "\nexample\n") {
 			t.Fatal(name, err)
 		}
 	}

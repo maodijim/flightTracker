@@ -245,15 +245,24 @@
     </dialog>
     <dialog id="archive">
       <h3 data-i18n>History</h3>
-      <form action="/api/backup" method="post">
-        <button type="submit" data-i18n>Download backup (ZIP)</button>
-        <small data-i18n>Includes tracking settings and history. Credentials are excluded.</small>
+      <form id="backupForm" action="/api/backup" method="post">
+        <button type="submit" data-i18n>Create backup</button>
+        <label><input type="checkbox" id="backupCredentials" autocomplete="off" /><span data-i18n>Include saved credentials (encrypted)</span></label>
+        <input id="backupSecret" type="password" autocomplete="off" aria-label="BACKUP_ADMIN_TOKEN" placeholder="BACKUP_ADMIN_TOKEN" hidden />
+        <small id="backupSecretHint" hidden data-i18n>Keep the same admin token for restore. Only saved credentials are encrypted.</small>
       </form>
+      <progress id="backupProgress" max="100" aria-labelledby="backupStatus" hidden></progress>
+      <output id="backupPercent"></output>
+      <div id="backupStatus" role="status"></div>
+      <div id="backupLinks" hidden>
+        <button type="button" id="downloadReadyBackup" data-i18n>Download backup (ZIP)</button>
+        <small data-i18n>Unused backups expire after 24 hours or when you start a new backup. Active downloads continue and can resume for 10 minutes after the last transfer stops.</small>
+      </div>
       <details>
         <summary data-i18n>Import backup</summary>
         <form id="restoreForm">
           <input id="restoreFile" type="file" accept=".zip" required />
-          <small data-i18n>Trusted FlightTracker ZIP only (up to 4 GiB).</small>
+          <small data-i18n>Only restore trusted FlightTracker ZIPs. Check database storage before restoring.</small>
           <select name="mode">
             <option value="merge" data-i18n>Merge and skip duplicates</option>
             <option value="replace" data-i18n>Replace selected data</option>
@@ -263,7 +272,11 @@
           <label><input type="checkbox" name="include" value="daily_traces" checked /><span data-i18n>Imported archives</span></label>
           <label><input type="checkbox" name="include" value="metadata" checked /><span data-i18n>Aircraft and route data</span></label>
           <label><input type="checkbox" name="include" value="settings" /><span data-i18n>Overwrite tracking, retention and search settings</span></label>
+          <label><input type="checkbox" name="include" id="restoreCredentials" value="credentials" autocomplete="off" /><span data-i18n>Overwrite saved credentials</span></label>
+          <input id="restoreSecret" type="password" autocomplete="off" aria-label="BACKUP_ADMIN_TOKEN" placeholder="BACKUP_ADMIN_TOKEN" hidden />
           <button type="submit" data-i18n>Start restore</button>
+          <progress id="restoreProgress" max="100" aria-labelledby="restoreStatus" hidden></progress>
+          <small id="restoreNotice" hidden data-i18n>Keep this page open until the restore finishes.</small>
           <output id="restoreStatus" role="status"></output>
         </form>
       </details>

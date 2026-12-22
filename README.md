@@ -125,6 +125,12 @@ Click an airport pin to monitor nearby traffic. Focus shows aircraft within 30 N
 
 Daily and monthly limits (0 = unlimited) count position request attempts, including new callsigns, temporary focus areas and retries. PostgreSQL keeps counters across restarts. Limits reset at UTC day/month boundaries. Estimates assume continuous polling; actual requests depend on coverage, batching, focus, retries, credits and cooldowns. A request can cost multiple provider credits. OAuth token requests and use outside this installation are excluded.
 
+### Backup admin token
+
+When `BACKUP_ADMIN_TOKEN` is empty or absent, FlightTracker generates a random token on startup and keeps it in PostgreSQL. Existing Compose files work unchanged. Retrieve the active token privately with `docker compose exec tracker /tracker backup-token`. An explicit override takes precedence and must contain 32–1000 printable ASCII characters without spaces.
+
+Save the token separately from the ZIP before replacing a database volume. Credential backup is opt-in; only the credentials are encrypted. To restore them on a new database, configure the original token as `BACKUP_ADMIN_TOKEN` on the destination and enter it in the restore form. Use localhost or HTTPS.
+
 ## Usage
 
 Adding a callsign triggers one immediate lookup for that callsign. Subsequent updates follow each provider’s configured schedule. If the initial lookup fails, the callsign stays on the watchlist.

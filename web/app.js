@@ -1222,6 +1222,120 @@ async function searchRecordings() {
   }
 }
 let retention;
+for (const action of ["backup", "restore"]) {
+  const checkbox = $(action + "Credentials"), secret = $(action + "Secret");
+  checkbox.checked = false;
+  checkbox.onchange = () => {
+    secret.hidden = !checkbox.checked;
+    secret.required = checkbox.checked;
+    secret.value = "";
+    if (action === "backup") $("backupSecretHint").hidden = !checkbox.checked;
+  };
+}
+
+function setupBackup() {
+  const form = $("backupForm"), button = form.querySelector("button");
+  const link = document.createElement("a"), status = $("backupStatus");
+  const bar = $("backupProgress"), percent = $("backupPercent");
+  const errors = {403: "Check BACKUP_ADMIN_TOKEN on the server and try again.", 409: "Backup already in progress", 507: "Insufficient server space"};
+  // Only the original page has permission to trigger an automatic download.
+  let autoToken, timer, generation = 0;
+  function clear(message) {
+    autoToken = null;
+    $("backupLinks").hidden = bar.hidden = true;
+    percent.textContent = "";
+    link.removeAttribute("href");
+    button.disabled = false;
+    status.textContent = t(message);
+  }
+  async function watch(token, start = false) {
+    clearTimeout(timer);
+    const current = ++generation;
+    clear("Counting records… You can refresh or close this page.");
+    button.disabled = true;
+    bar.hidden = false;
+    bar.removeAttribute("value");
+    if (start) {
+      autoToken = token;
+      try {
+        const include = $("backupCredentials").checked;
+        const headers = include ? {Authorization: `Bearer ${$("backupSecret").value}`} : {};
+        $("backupCredentials").checked = false;
+        $("backupCredentials").onchange();
+        const res = await fetch(`/api/backup?prepare=async&download=${token}${include ? "&credentials=1" : ""}`, {method: "POST", headers, keepalive: true});
+        if (generation !== current) return;
+        if (!res.ok) {
+          if (localStorage.backupToken === token) localStorage.removeItem("backupToken");
+          return clear(errors[res.status] || "Backup failed. Please try again.");
+        }
+      } catch {
+        // A lost acknowledgment can still mean that the server accepted the job.
+      }
+    }
+    let missing = 0;
+    async function poll() {
+      if (generation !== current) return;
+      try {
+        const res = await fetch(`/api/backup/progress?download=${token}`, {cache: "no-store"});
+        const job = res.status === 204 ? null : await res.json();
+        if (generation !== current) return;
+        if (!job || job.error) {
+          if (!job && ++missing < 3) {
+            timer = setTimeout(poll, 1000);
+            return;
+          }
+          if (localStorage.backupToken === token) localStorage.removeItem("backupToken");
+          return clear(job ? errors[job.error] || "Backup failed. Please try again." : "Backup expired or replaced.");
+        }
+        missing = 0;
+        if (job.url) {
+          link.href = job.url;
+          link.download = job.name;
+          $("backupLinks").hidden = false;
+          button.disabled = false;
+          bar.value = 100;
+          percent.textContent = "100%";
+          status.textContent = t("Backup ready to download.");
+          if (autoToken === token) {
+            autoToken = null;
+            link.click();
+            if (!$("archive").open) toast(status.textContent);
+          }
+          timer = setTimeout(poll, 30000);
+          return;
+        }
+        const {written, total, estimatedBytes} = job;
+        const estimate = estimatedBytes ? `${t("Estimated size")}: ${(estimatedBytes / 1024 ** 3).toFixed(2)} GiB` : "";
+        percent.textContent = estimate;
+        if (total) {
+          status.textContent = t("Preparing backup… You can refresh or close this page.");
+          bar.value = Math.min(99, Math.floor(100 * written / total));
+          percent.textContent = `${bar.value}% · ${written.toLocaleString()} / ${total.toLocaleString()} · ${estimate}`;
+        }
+      } catch {
+        if (generation !== current) return;
+        status.textContent = t("Reconnecting to backup…");
+      }
+      timer = setTimeout(poll, 1000);
+    }
+    poll();
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (button.disabled) return;
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      b => b.toString(16).padStart(2, "0")).join("");
+    localStorage.backupToken = token;
+    watch(token, true);
+  };
+  $("downloadReadyBackup").onclick = () => link.click();
+  window.addEventListener("storage", e => {
+    if (e.key === "backupToken" && e.newValue) watch(e.newValue);
+  });
+  if (localStorage.backupToken) watch(localStorage.backupToken);
+}
+setupBackup();
+
 $("restoreForm").onsubmit = (e) => {
   e.preventDefault();
   const form = e.currentTarget, status = $("restoreStatus");
@@ -1231,37 +1345,87 @@ $("restoreForm").onsubmit = (e) => {
     status.textContent = t("Select data to restore");
     return;
   }
-  if (file.size > 4 * 1024 ** 3) {
-    status.textContent = t("Trusted FlightTracker ZIP only (up to 4 GiB).");
-    return;
-  }
   const settings = params.getAll("include").includes("settings");
   if (params.get("mode") === "replace" && !confirm(t("Delete selected data and replace it with this backup? Replacing events also clears pending alerts."))) return;
   if (settings && !confirm(t("Overwrite shared settings? Shorter retention may delete history at cleanup."))) return;
   const req = new XMLHttpRequest();
   req.open("POST", `/api/restore?${params}`);
+  const credentials = params.getAll("include").includes("credentials");
+  if (credentials) {
+    if (!confirm(t("Overwrite saved API keys and notification credentials?"))) return;
+    req.setRequestHeader("Authorization", `Bearer ${$("restoreSecret").value}`);
+    $("restoreSecret").value = "";
+  }
   req.setRequestHeader("Content-Type", "application/zip");
   req.responseType = "json";
-  req.upload.onprogress = (event) => {
-    if (event.lengthComputable) status.textContent = `${Math.floor(100 * event.loaded / event.total)}%`;
+  const bar = $("restoreProgress"), notice = $("restoreNotice");
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    b => b.toString(16).padStart(2, "0")).join("");
+  req.setRequestHeader("X-Restore-ID", id);
+  const phases = {
+    preparing: "Preparing restore…", settings: "Backup settings", metadata: "Aircraft and route data",
+    positions: "Recorded positions", events: "Flight events", daily_traces: "Imported archives",
+    credentials: "Saved credentials", finalizing: "Finalizing restore…",
   };
-  req.upload.onload = () => { status.textContent = t("Restoring backup…"); };
+  const controller = new AbortController();
+  let timer;
+  async function pollRestore() {
+    try {
+      const response = await fetch("/api/restore/progress", {
+        headers: {"X-Restore-ID": id}, cache: "no-store", signal: controller.signal,
+      });
+      if (response.status === 200) {
+        const {phase, read, total} = await response.json();
+        if (controller.signal.aborted) return;
+        const label = t(phases[phase] || "Restoring backup…");
+        if (total && phase !== "preparing") {
+          bar.value = Math.min(99, Math.floor(read * 100 / total));
+          status.textContent = `${label} · ${bar.value}%`;
+        } else {
+          bar.removeAttribute("value");
+          status.textContent = label;
+        }
+      }
+    } catch {
+      // The restore request itself reports success or failure.
+    }
+    if (!controller.signal.aborted) timer = setTimeout(pollRestore, 750);
+  }
+  req.upload.onprogress = (event) => {
+    if (!event.lengthComputable || !event.total) return;
+    bar.value = Math.floor(100 * event.loaded / event.total);
+    status.textContent = `${t("Uploading backup…")} ${bar.value}%`;
+  };
+  req.upload.onload = () => {
+    bar.removeAttribute("value");
+    status.textContent = t("Preparing restore…");
+    pollRestore();
+  };
   req.onloadend = () => {
+    clearTimeout(timer);
+    controller.abort();
+    notice.hidden = true;
     for (const el of form.elements) el.disabled = false;
     if (req.status !== 200 || !req.response) {
-      status.textContent = t(req.status === 409 ? "Restore in progress" : "Import failed");
+      bar.hidden = true;
+      const errors = {403: "Check BACKUP_ADMIN_TOKEN on the server and try again.", 409: "Backup already in progress", 507: "Insufficient server space"};
+      status.textContent = t(errors[req.status] || "Import failed");
       return;
     }
     const { Imported, Skipped } = req.response;
     form.reset();
-    status.textContent = `${t("Imported")}: ${Imported} · ${t("Skipped")}: ${Skipped}`;
-    if (settings) {
+    bar.value = 100;
+    status.textContent = `100% · ${t("Imported")}: ${Imported} · ${t("Skipped")}: ${Skipped}`;
+    $("restoreCredentials").onchange();
+    if (settings || credentials) {
       alert(status.textContent);
       location.reload();
     }
   };
   for (const el of form.elements) el.disabled = true;
-  status.textContent = "0%";
+  bar.hidden = notice.hidden = false;
+  bar.value = 0;
+  status.textContent = `${t("Uploading backup…")} 0%`;
   req.send(file);
 };
 $("retentionForm").onsubmit = async (e) => {

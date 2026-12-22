@@ -1068,5 +1068,18 @@ label input {
   padding: 8px 0;
   grid-template-columns: minmax(0, 1fr);
 }
-#restoreForm label { display: flex; align-items: center; gap: 6px; }
-#restoreForm input[type="checkbox"] { width: auto; }
+#backupForm label,
+#restoreForm label {
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+#backupForm label { margin: 10px 0 14px; }
+#backupForm input[type="checkbox"],
+#restoreForm input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+#backupProgress, #restoreProgress { width: 100%; margin-top: 8px; }
+#backupForm [hidden], #restoreForm [hidden] { display: none; }
