@@ -612,6 +612,7 @@ i:nth-of-type(3) {
 #routeDialog label input {
   max-width: 55%;
 }
+#panelGrip,
 #sheetHandle,
 #sheetStats,
 #moreFlight {
@@ -805,7 +806,35 @@ label input {
   main {
     height: calc(100dvh - 54px);
     grid-template-columns: 100%;
-    grid-template-rows: 50% 50%;
+    position: relative;
+    grid-template-rows: 1fr var(--panel-height, 50%);
+  }
+  main:not(:has(#card:not([hidden]))) #panelGrip {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    z-index: 1100;
+    bottom: max(var(--panel-height, 50%), env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    width: 88px;
+    height: 32px;
+    padding: 0;
+    border-radius: 16px 16px 0 0;
+    background: var(--bg);
+    touch-action: none;
+    user-select: none;
+    cursor: ns-resize;
+  }
+  #panelGrip::before {
+    content: "";
+    width: 46px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--muted);
+  }
+  #panelGrip[aria-expanded="false"] + aside {
+    visibility: hidden;
   }
   article {
     grid-row: 1;

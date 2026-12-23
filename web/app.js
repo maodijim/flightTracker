@@ -1650,6 +1650,39 @@ $("moreFlight").onclick = () => snapSheet(2);
 map.on("click", () => {
   if (stage && !card.hidden) snapSheet(0);
 });
+{
+  const grip = $("panelGrip"), main = grip.parentElement;
+  let height = 50, previous = 50, drag, moved;
+  function resize(percent) {
+    height = Math.max(0, Math.min(85, percent));
+    main.style.setProperty("--panel-height", `${height}%`);
+    grip.setAttribute("aria-expanded", String(height > 0));
+  }
+  grip.onpointerdown = e => {
+    if (e.button !== 0 || drag) return;
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, y: e.clientY, height };
+    moved = false;
+    if (height) previous = height;
+  };
+  grip.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    const dy = drag.y - e.clientY;
+    if (!moved && Math.abs(dy) < 5) return;
+    moved = true;
+    resize(drag.height + dy * 100 / main.clientHeight);
+  };
+  grip.onlostpointercapture = e => {
+    if (drag?.id !== e.pointerId) return;
+    if (moved && height * main.clientHeight / 100 < 64) resize(0);
+    drag = null;
+  };
+  grip.onclick = e => {
+    if (e.detail && moved) return;
+    if (height) previous = height;
+    resize(height ? 0 : previous);
+  };
+}
 // Leaflet only watches window resizes. The sheet changes the map's own height.
 new ResizeObserver(() => {
   map.invalidateSize({ animate: false, debounceMoveend: true });

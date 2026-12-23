@@ -134,11 +134,12 @@ func newFlights(before, after Config) []string {
 
 // Scheduled batches and first lookups share the same per-provider request spacing.
 type requestPacer struct {
-	serial  sync.Mutex
-	mu      sync.Mutex
-	next    time.Time
-	until   time.Time
-	backoff time.Duration
+	serial     sync.Mutex
+	guestUntil time.Time // adsb.lol only; guarded by serial
+	mu         sync.Mutex
+	next       time.Time
+	until      time.Time
+	backoff    time.Duration
 }
 
 func (p *requestPacer) cooldown() time.Time {
@@ -154,18 +155,32 @@ func (p *requestPacer) fetch(ctx context.Context, source provider, path string) 
 	if until := p.cooldown(); until.After(time.Now()) {
 		return nil, &rateLimit{until}
 	}
-	if err := p.wait(ctx); err != nil {
-		return nil, err
+	attempt := func() ([]Plane, error) {
+		if err := p.wait(ctx); err != nil {
+			return nil, err
+		}
+		if err := reserve(ctx, source.name); err != nil {
+			return nil, err
+		}
+		return source.fetchContext(ctx, path)
 	}
-	if err := reserve(ctx, source.name); err != nil {
-		return nil, err
+	if source.name == "adsb.lol" && time.Now().Before(p.guestUntil) {
+		source.key = ""
 	}
-	rows, err := source.fetchContext(ctx, path)
+	rows, err := attempt()
+	if _, limited := err.(*rateLimit); limited && source.name == "adsb.lol" && source.key != "" {
+		p.guestUntil = time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		source.key = ""
+		rows, err = attempt()
+	}
 	if limit, ok := err.(*rateLimit); ok {
 		p.mu.Lock()
 		p.backoff = min(15*time.Minute, max(time.Minute, 2*p.backoff))
 		if limit.until.IsZero() {
 			limit.until = time.Now().Add(p.backoff)
+		}
+		if source.name == "adsb.lol" && time.Now().Before(p.guestUntil) && limit.until.After(p.guestUntil) {
+			limit.until = p.guestUntil
 		}
 		p.until = limit.until
 		p.mu.Unlock()
