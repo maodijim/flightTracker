@@ -24,6 +24,20 @@
 
 统计范围为机场周边 3 公里。同一架飞机在 30 分钟内重复出现的同类事件只计一次。接收中断的时段可能显示为零。新数据库默认保留 180 天的起降事件，升级时保留原有设置。
 
+## 天气图层
+
+打开地图上的 **Weather（天气）** 菜单，可查看降雨雷达、地面气温和风向，以及机场 METAR 气象报告。启用 **Record weather（记录天气）** 后，系统会保存地面天气数据和雷达图像，供航班回放时查看。
+
+![旧金山湾区深色地图上的降雨雷达、气温、风向和按颜色标记的机场气象报告](docs/weather.png)
+
+### 机场回放
+
+打开机场的航班列表，选择**机场回放**。这段 10 秒的循环动画展示了旧金山国际机场（SFO）周边一小时的飞行活动，降雨雷达、气温和风速随回放时间同步更新。
+
+![旧金山国际机场周边的飞机动态与湾区降雨雷达变化](docs/airport-replay.gif)
+
+*地图 © [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright) · 雷达：[RainViewer](https://www.rainviewer.com/) · 地面天气：[Open-Meteo](https://open-meteo.com/) · METAR：[AviationWeather.gov](https://aviationweather.gov/)。*
+
 ### 航班起降机场
 
 航班详情优先复用 FR24 非官方 SDK 采集的航线。选中或跟随实时航班时，如果缺少近期 SDK 航线，系统可能向 FR24 发送飞机注册号补查。补查共用 SDK 的配额和冷却时间。设置 `FR24_FALLBACK=false` 可禁用 SDK 请求。航线与飞机位置冲突时，详情卡会提示，并保留人工修正。

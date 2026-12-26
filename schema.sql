@@ -20,9 +20,31 @@ CREATE TABLE IF NOT EXISTS retention (
  id boolean PRIMARY KEY CHECK(id), positions int NOT NULL CHECK(positions BETWEEN 1 AND 3650),
  events int NOT NULL CHECK(events BETWEEN 1 AND 3650), archives int NOT NULL CHECK(archives BETWEEN 0 AND 3650)
 );
-INSERT INTO retention VALUES(true,7,180,0) ON CONFLICT DO NOTHING;
+INSERT INTO retention(id,positions,events,archives) VALUES(true,7,180,0) ON CONFLICT DO NOTHING;
+ALTER TABLE retention ADD COLUMN IF NOT EXISTS weather int CHECK(weather BETWEEN 0 AND 3650);
+ALTER TABLE retention ADD COLUMN IF NOT EXISTS radar int CHECK(radar BETWEEN 0 AND 3650);
+UPDATE retention SET weather=coalesce(weather,positions), radar=coalesce(radar,positions)
+ WHERE weather IS NULL OR radar IS NULL;
 CREATE TABLE IF NOT EXISTS airport_cache(id boolean PRIMARY KEY CHECK(id), data text NOT NULL, updated timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS tracker_config (id boolean PRIMARY KEY CHECK(id), settings jsonb NOT NULL);
+DROP TRIGGER IF EXISTS remember_areas ON tracker_config;
+DROP FUNCTION IF EXISTS remember_replay_areas();
+ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS record_weather boolean NOT NULL DEFAULT false;
+ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS weather_layers jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS weather_limits jsonb;
+CREATE TABLE IF NOT EXISTS weather_usage(provider text PRIMARY KEY, day date NOT NULL, used int NOT NULL);
+CREATE TABLE IF NOT EXISTS weather_history(observed timestamptz PRIMARY KEY, samples jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS radar_tiles (
+ observed timestamptz NOT NULL, x int NOT NULL, y int NOT NULL, png bytea NOT NULL,
+ PRIMARY KEY(observed,x,y)
+);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_attribute WHERE attrelid='radar_tiles'::regclass AND attname='zoom' AND NOT attisdropped) THEN
+  ALTER TABLE radar_tiles ADD COLUMN zoom int NOT NULL DEFAULT 7;
+  ALTER TABLE radar_tiles DROP CONSTRAINT radar_tiles_pkey;
+  ALTER TABLE radar_tiles ADD PRIMARY KEY(observed,zoom,x,y);
+ END IF;
+END $$;
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS airplanes_key text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS exchange_key text NOT NULL DEFAULT '';
 ALTER TABLE tracker_config ADD COLUMN IF NOT EXISTS fr24_key text NOT NULL DEFAULT '';

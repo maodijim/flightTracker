@@ -10,6 +10,7 @@
     <script defer src="/i18n.js"></script>
     <script defer src="/prediction.js"></script>
     <script defer src="/app.js"></script>
+    <script defer src="/weather.js"></script>
   </head>
   <body>
     <header>
@@ -83,11 +84,13 @@
       </aside>
       <article>
         <div id="map"></div>
+        <div class="map-toolbar">
         <select id="basemap" aria-label="Map style">
           <option value="osm" data-i18n>Street · OSM</option>
           <option value="dark" data-i18n>Dark · OSM</option>
         </select>
         <button id="home" data-i18n>◎ Recenter</button>
+        </div>
         <div id="legend">
           <i></i> <span data-i18n>Airborne</span> <i></i>
           <span data-i18n>Ground</span> <i></i> <span data-i18n>Selected</span>
@@ -143,6 +146,10 @@
           </div>
         </div>
         <div id="playback" hidden>
+          <div id="replayPlane" hidden>
+            <button id="clearReplayPlane" aria-label="Close aircraft details">×</button>
+            <span id="replayPlaneInfo"></span>
+          </div>
           <output id="frameInfo"></output>
           <input
             id="seek"
@@ -151,8 +158,20 @@
             min="0"
             value="0"
           />
+          <div class="replay-controls">
           <button id="play" data-i18n>Play</button>
+          <select id="replaySpeed" aria-label="Replay speed">
+            <option value="0.2">0.2×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+            <option value="5">5×</option>
+            <option value="10">10×</option>
+            <option value="25">25×</option>
+          </select>
           <button id="exitReplay" data-i18n>Back to live</button>
+          </div>
         </div>
       </article>
     </main>
@@ -281,6 +300,16 @@
           <output id="restoreStatus" role="status"></output>
         </form>
       </details>
+      <details id="weatherSettings">
+        <summary data-i18n>Weather API protection &amp; radar coverage</summary>
+        <form id="weatherLimits">
+          <output id="weatherUsage"></output>
+          <div id="weatherFields"></div>
+          <p data-i18n>Live maps and recording share daily limits. Requests slow at 80% and pause at 100% until midnight UTC. Overlapping radar tiles are saved once.</p>
+          <button disabled data-i18n>Save</button>
+          <output id="weatherLimitsStatus" role="status"></output>
+        </form>
+      </details>
       <details id="retentionSettings">
         <summary data-i18n>Database retention</summary>
         <form id="retentionForm">
@@ -296,6 +325,12 @@
             ><span data-i18n>Days since import (0 = unlimited)</span
             ><input name="Archives" type="number" min="0" max="3650" required
           /></label>
+          <label><span data-i18n>Surface weather (days, 0 = unlimited)</span>
+            <input name="Weather" type="number" min="0" max="3650" required />
+          </label>
+          <label><span data-i18n>Rain radar (days, 0 = unlimited)</span>
+            <input name="Radar" type="number" min="0" max="3650" required />
+          </label>
           <p data-i18n>
             Hourly cleanup permanently deletes expired records for all users.
           </p>

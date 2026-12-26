@@ -23,6 +23,7 @@ var assets embed.FS
 var schema string
 
 type server struct {
+	weather     weatherGuard
 	focused     map[string]focusLease
 	adsbKey     string
 	adsbAuto    bool
@@ -52,9 +53,13 @@ type server struct {
 }
 
 func main() {
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	secure := os.Getenv("HTTPS") == "true" || os.Getenv("TLS_CERT_FILE") != "" || os.Getenv("TLS_KEY_FILE") != ""
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
-		probe := http.Client{Timeout: 4 * time.Second}
-		res, err := probe.Get("http://127.0.0.1:8080/api/state")
+		res, err := probeState(addr, secure)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -136,6 +141,11 @@ func main() {
 	}
 	go s.airportUpdates()
 	go s.collect()
+	if err := s.initWeather(ctx); err != nil {
+		log.Fatal(err)
+	}
+	go s.recordWeather()
+	go s.recordRadar()
 	go s.deliverAlerts()
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(assets, "web")
@@ -166,6 +176,20 @@ func main() {
 	mux.HandleFunc("GET /api/imports/{id}", s.importReplay)
 	mux.HandleFunc("GET /api/airport-near", airportNear)
 	mux.HandleFunc("GET /api/airports", mapAirports)
+	mux.HandleFunc("GET /api/weather/metar", weatherReports)
+	mux.HandleFunc("GET /api/weather/limits", s.weatherLimits)
+	mux.HandleFunc("PUT /api/weather/limits", s.weatherLimits)
+	mux.HandleFunc("GET /api/weather/surface", s.liveSurface)
+	mux.HandleFunc("GET /api/weather/frames", s.liveRadar)
+	mux.HandleFunc("GET /api/weather/tiles/{frame}/{z}/{x}/{y}", s.liveRadar)
+	mux.HandleFunc("GET /api/weather/record", s.weatherSetting)
+	mux.HandleFunc("GET /api/weather/layers", s.weatherLayers)
+	mux.HandleFunc("PUT /api/weather/layers", s.weatherLayers)
+	mux.HandleFunc("PUT /api/weather/record", s.weatherSetting)
+	mux.HandleFunc("GET /api/airports/{code}/replay", s.airportReplay)
+	mux.HandleFunc("GET /api/weather/history", s.weatherHistory)
+	mux.HandleFunc("GET /api/weather/radar", s.radarIndex)
+	mux.HandleFunc("GET /api/weather/radar/{time}/{x}/{y}", s.radarPNG)
 	mux.HandleFunc("GET /api/airports/search", searchAirports)
 	mux.HandleFunc("GET /api/airports/{code}/summary", s.airportSummary)
 	mux.HandleFunc("GET /api/route/{flight}", routeHandler("https://api.adsbdb.com/v0/callsign/"))
@@ -182,12 +206,11 @@ func main() {
 	mux.HandleFunc("DELETE /api/adsb-key", s.changeKey)
 	mux.HandleFunc("PUT /api/opensky", s.changeSky)
 	mux.HandleFunc("DELETE /api/opensky", s.changeSky)
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
+	h := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(mux), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	if secure {
+		log.Fatal(serveHTTPS(&h))
 	}
 	log.Print("FlightTracker: http://", addr)
-	h := http.Server{Addr: addr, Handler: http.NewCrossOriginProtection().Handler(mux), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(h.ListenAndServe())
 }
 
@@ -396,6 +419,33 @@ func fail(w http.ResponseWriter, err error) {
 	log.Print(err)
 	http.Error(w, "数据库操作失败", 500)
 }
+func (s *server) airportReplay(w http.ResponseWriter, r *http.Request) {
+	code := strings.ToUpper(r.PathValue("code"))
+	airport := stations()[code]
+	if airport == nil {
+		http.NotFound(w, r)
+		return
+	}
+	a := Area{Airport: code, Lat: airport.Lat, Lon: airport.Lon, Radius: 15}
+	start, err := time.Parse(time.RFC3339, r.URL.Query().Get("start"))
+	if err != nil || start.After(time.Now()) {
+		http.Error(w, "Invalid start time", http.StatusBadRequest)
+		return
+	}
+	// Include a minute of observations to populate the first frame.
+	var points json.RawMessage
+	err = s.db.QueryRow(r.Context(), `SELECT coalesce(json_agg(aircraft ORDER BY observed),'[]')
+ FROM positions WHERE observed >= $1 AND observed <= $2
+ AND observed > now()-(SELECT positions FROM retention)*interval '24 hours'
+ AND ST_DWithin(point,ST_SetSRID(ST_MakePoint($3,$4),4326)::geography,$5)`,
+		start.Add(-time.Minute), start.Add(time.Hour), a.Lon, a.Lat, a.Radius*1852).Scan(&points)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, map[string]any{"area": a, "points": points})
+}
+
 func reply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

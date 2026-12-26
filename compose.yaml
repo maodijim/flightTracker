@@ -21,6 +21,9 @@ services:
         condition: service_healthy
     environment:
       ADDR: :8080
+      HTTPS: ${HTTPS:-false}
+      TLS_CERT_FILE: ${TLS_CERT_FILE:-}
+      TLS_KEY_FILE: ${TLS_KEY_FILE:-}
       PGHOST: db
       PGUSER: tracker
       PGPASSWORD: ${POSTGRES_PASSWORD:-tracker_local}
@@ -35,6 +38,8 @@ services:
       OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
       OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
       AEROAPI_KEY: ${AEROAPI_KEY:-}
+    volumes:
+      - flighttls:/tls
     ports:
       - "127.0.0.1:${TRACKER_PORT:-8080}:8080"
     healthcheck:
@@ -45,4 +50,5 @@ services:
       start_period: 10s
     restart: unless-stopped
 volumes:
+  flighttls:
   flightdata:

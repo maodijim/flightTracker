@@ -24,6 +24,20 @@ Choose **Airport** and type at least two characters of a name, IATA code or ICAO
 
 Counts use events recorded within 3 km of the airport. Repeated events of the same type for one aircraft within 30 minutes count once. Gaps in coverage can appear as zero activity. New databases retain events for 180 days; upgrades keep your current settings.
 
+## Weather layers
+
+Open **Weather** on the map to show rain radar, surface temperature and wind, or airport METAR reports. Enable **Record weather** to save surface conditions and radar imagery for flight replay.
+
+![San Francisco Bay on the dark map with rain radar, temperature and wind readings, and color-coded airport reports](docs/weather.png)
+
+### Airport replay
+
+Open an airport’s flight list and select **Airport replay**. This 10-second loop shows an hour of traffic around San Francisco International Airport (SFO), with recorded radar, temperature, and wind updating as the aircraft move.
+
+![Aircraft moving around SFO as rain radar changes over the Bay Area](docs/airport-replay.gif)
+
+*Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · Radar: [RainViewer](https://www.rainviewer.com/) · Surface conditions: [Open-Meteo](https://open-meteo.com/) · METAR: [AviationWeather.gov](https://aviationweather.gov/).*
+
 ### Flight routes
 
 The flight card reuses routes from the unofficial FR24 SDK. When you select or follow a live flight without a recent SDK route, FlightTracker may send the aircraft registration to FR24. Lookups share SDK quotas and cooldowns. Set `FR24_FALLBACK=false` to disable SDK requests. The card flags routes that conflict with the aircraft’s position and preserves manual corrections.
@@ -114,6 +128,12 @@ go run .
 ```
 
 The app listens on `127.0.0.1:8080` by default. Set `ADDR` to change the listening address.
+
+Set `HTTPS=true` to serve HTTPS on the same port. Open https://127.0.0.1:8080 with the default settings. The self-signed certificate covers `127.0.0.1` plus the bound IP, or all local unicast IPv4 addresses for a wildcard listener. Browsers will warn about the untrusted certificate. Compose sees container addresses; for host LAN access, supply a certificate covering the host IP.
+
+FlightTracker keeps the certificate and private key together in `~/.config/flighttracker/tls/self-signed.pem` (override the directory with `TLS_DIR`; Compose uses the `flighttls` volume). Keep this file private. At startup the app replaces missing or invalid credentials, certificates with 30 days or less remaining, and certificates whose IPs have changed.
+
+Setting both `TLS_CERT_FILE` and `TLS_KEY_FILE` enables HTTPS with your own PEM files. In Compose, mount them read-only and use paths inside the container.
 
 **Do not expose FlightTracker directly to the public internet.** It runs as a single instance with shared settings and no user authentication. Configure HTTPS and access controls for remote access.
 

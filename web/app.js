@@ -1484,6 +1484,136 @@ $("archive").onclose = () => {
   archiveRequest++;
 };
 $("replaySelected").onclick = () => startReplay(selected);
+async function replayAirport(name, marker, summary, at) {
+  const id = ++archiveRequest;
+  const start = Date.parse(summary.end) - summary.hours * 3600000;
+  const index = at ? Math.max(0, Math.floor((Date.parse(at) - start) / 10000) - 12) : 0;
+  const hour = Math.min(summary.hours - 1, Math.floor(index / 360));
+  toast(t("Loading replay…"));
+  try {
+    const data = await airportHour(name, start, hour);
+    if (id !== archiveRequest || !marker.isPopupOpen()) return;
+    marker.closePopup();
+    beginReplay({...data, start, name, hour, hours: summary.hours}, summary.hours * 360 + 1);
+    home(data.area);
+    $("seek").value = index;
+    $("seek").title = `${recordedTime(start)} – ${recordedTime(summary.end)}`;
+    $("play").click();
+  } catch (err) {
+    console.error(err);
+    toast(t("Could not load flight path"));
+  }
+}
+async function airportHour(name, start, hour, signal) {
+  const from = new Date(start + hour * 3600000).toISOString();
+  const data = await api(`airports/${encodeURIComponent(name)}/replay?start=${from}`, {signal});
+  for (const p of data.points) p.time = Date.parse(p.At);
+  return data;
+}
+$("clearReplayPlane").onclick = () => {
+  playback.detailHex = null;
+  renderFrame();
+};
+function showReplayPlane(p) {
+  $("replayPlane").hidden = !p;
+  if (!p) return;
+  $("replayPlaneInfo").textContent = [
+    [...new Set([nameOf(p), p.Reg, p.Hex, p.Model].filter(Boolean))].join(" · "),
+    `${t("Altitude")} ${altitude(p)} · ${p.Speed ?? "—"} kt · ${t("Heading")} ${p.Track ?? "—"}°`,
+    `${recordedTime(p.At)} · ${p.Lat.toFixed(4)}, ${p.Lon.toFixed(4)}`,
+  ].join("\n");
+}
+function renderAreaFrame(i) {
+  const {area, name, points, start} = playback;
+  const time = start + i * 10000;
+  const hour = Math.min(playback.hours - 1, Math.floor(i / 360));
+  $("play").textContent = t(playback.timer ? "Pause" : "Play");
+  map.fire("weatherframe", {time, position: coords(area)});
+  if (playback.request && playback.request.hour !== hour) {
+    playback.request.abort();
+    playback.request = null;
+  }
+  if (hour !== playback.hour) {
+    if (playback.request) return;
+    const request = new AbortController();
+    request.hour = hour;
+    playback.request = request;
+    markers.clearLayers();
+    playback.areaMarkers?.clear();
+    showReplayPlane(null);
+    $("frameInfo").textContent = `${name} · ${recordedTime(time)} · ${t("Loading replay…")}`;
+    airportHour(name, start, hour, request.signal).then(data => {
+      if (playback?.request !== request) return;
+      Object.assign(playback, {points: data.points, hour, request: null});
+      renderFrame();
+    }).catch(() => {
+      if (playback?.request !== request) return;
+      clearInterval(playback.timer);
+      playback.timer = playback.request = null;
+      $("play").textContent = t("Play");
+      $("frameInfo").textContent = t("Could not load flight path");
+    });
+    return;
+  }
+  const visible = new Map();
+  for (const p of points) {
+    if (p.time > time) break;
+    if (p.time > time - 60000) visible.set(p.Hex, p);
+  }
+  // Keep marker elements stable across frames so clicks survive fast playback.
+  const layer = playback.areaMarkers ??= new Map();
+  for (const [hex, marker] of layer) {
+    if (visible.has(hex)) continue;
+    markers.removeLayer(marker);
+    layer.delete(hex);
+  }
+  const detail = visible.get(playback.detailHex);
+  showReplayPlane(detail);
+  if (!detail) playback.detailHex = null;
+  for (const [hex, p] of visible) {
+    let marker = layer.get(hex);
+    const active = p === detail;
+    if (marker && marker.sample === p && marker.active === active) continue;
+    const icon = aircraftIcon(active ? "#61ead7" : "#ffc45e", p, active ? 32 : 26);
+    if (!marker) {
+      marker = L.marker(coords(p), {icon, title: nameOf(p)})
+        .bindTooltip(document.createElement("span"))
+        .on("click", () => {
+          playback.detailHex = hex;
+          renderFrame();
+        }).addTo(markers);
+      layer.set(hex, marker);
+    } else {
+      marker.setLatLng(coords(p)).setIcon(icon);
+    }
+    marker.sample = p;
+    marker.active = active;
+    marker.setZIndexOffset(active ? 1000 : 0);
+    const label = marker.getTooltip().getContent();
+    label.textContent = `${nameOf(p)} · ${altitude(p)} · ${p.Speed ?? "—"} kt`;
+  }
+  $("frameInfo").textContent = `${name} · ${recordedTime(time)} · ${playback.hours} h\n${t("Aircraft in area")}: ${visible.size}`;
+}
+function beginReplay(state, count) {
+  const previous = playback?.previous || {selected, following, center: map.getCenter(), zoom: map.getZoom()};
+  if (playback) stopReplay();
+  playback = {...state, previous, timer: null};
+  selected = null;
+  following = "";
+  syncFocus();
+  showRoute(null);
+  markers.clearLayers();
+  predictedLayer.clearLayers();
+  trail.setLatLngs([]);
+  signalGaps.setLatLngs([]);
+  focusRing.remove();
+  destinationLine.setLatLngs([]);
+  $("card").hidden = true;
+  $("playback").hidden = false;
+  $("seek").max = count - 1;
+  $("seek").value = 0;
+  $("play").disabled = count === 1;
+}
 async function startReplay(p) {
   const id = ++archiveRequest;
   try {
@@ -1500,26 +1630,7 @@ async function startReplay(p) {
       return;
     }
     $("archive").close();
-    const previous = playback?.previous || {
-      selected,
-      following,
-      center: map.getCenter(),
-      zoom: map.getZoom(),
-    };
-    if (playback) clearInterval(playback.timer);
-    playback = { points, previous, timer: null };
-    selected = null;
-    following = "";
-    syncFocus();
-    showRoute(null);
-    markers.clearLayers();
-    focusRing.remove();
-    destinationLine.setLatLngs([]);
-    $("card").hidden = true;
-    $("playback").hidden = false;
-    $("seek").max = points.length - 1;
-    $("seek").value = 0;
-    $("play").disabled = points.length === 1;
+    beginReplay({points}, points.length);
     const segments = [],
       gaps = [];
     for (const [i, a] of points.entries()) {
@@ -1547,6 +1658,7 @@ async function startReplay(p) {
   }
 }
 function renderFrame() {
+  if (playback.area) return renderAreaFrame(Number($("seek").value));
   const i = Number($("seek").value),
     p = playback.points[i];
   // Both paths include the current sample. Keep gaps as separate segments.
@@ -1560,6 +1672,7 @@ function renderFrame() {
   trail.setLatLngs(flown);
   remainingTrack.setLatLngs(remaining);
   const position = flown.at(-1).at(-1);
+  map.fire('weatherframe', { time: Date.parse(p.At), position });
   playback.marker.setLatLng(position);
   const kind = aircraftKind(p, playback);
   const marker = playback.marker.getElement();
@@ -1584,19 +1697,31 @@ $("seek").oninput = pauseReplay;
 $("play").onclick = () => {
   if (playback.timer) return pauseReplay();
   if ($("seek").value === $("seek").max) $("seek").value = 0;
+  startReplayTimer();
+  renderFrame();
+};
+$("replaySpeed").onchange = () => {
+  if (playback?.timer) startReplayTimer();
+};
+function startReplayTimer() {
+  clearInterval(playback.timer);
   playback.timer = setInterval(() => {
+    if (playback.request) return;
     $("seek").stepUp();
     if ($("seek").value === $("seek").max) pauseReplay();
     else renderFrame();
-  }, 250);
-  renderFrame();
-};
+  }, 250 / Number($("replaySpeed").value));
+}
 function stopReplay() {
+  showReplayPlane(null);
+  playback.request?.abort();
+  $("seek").removeAttribute("title");
   clearInterval(playback.timer);
   remainingTrack.remove().setLatLngs([]);
   signalGaps.setLatLngs([]);
   playback = null;
   $("playback").hidden = true;
+  map.fire('weatherstop');
   markers.clearLayers();
   trail.setLatLngs([]);
 }
@@ -2216,7 +2341,8 @@ function trafficChart({bins: hourly, end, hours}, interactive) {
   }
   return section;
 }
-function airportFlights(flights, marker) {
+function airportFlights(summary, marker, code) {
+  const flights = summary.flights;
   const panel = document.createElement("details"), heading = document.createElement("summary");
   panel.className = "airport-flights";
   heading.textContent = `${t("Flights")} (${flights.length.toLocaleString()})`;
@@ -2240,8 +2366,7 @@ function airportFlights(flights, marker) {
         const row = document.createElement("button"), id = document.createElement("strong");
         row.className = "airport-flight";
         row.onclick = () => {
-          marker.closePopup();
-          choose(f.plane);
+          replayAirport(code, marker, summary, f.at);
         };
         id.textContent = labels.join(" · ");
         row.append(id, document.createElement("br"), f.landing ? "↘ " + t("Landing") : "↗ " + t("Takeoff"), " · ", date.format(new Date(f.at)));
@@ -2324,7 +2449,13 @@ function airportSummary(a, marker) {
       if (data.bins && box.isConnected) {
         stats.append(trafficChart(data, !!marker));
       }
-      if (marker && data.flights?.length) stats.append(airportFlights(data.flights, marker));
+      if (marker && data.flights?.length) {
+        const code = a.IATA || a.ICAO;
+        const replay = document.createElement("button");
+        replay.textContent = t("Airport replay");
+        replay.onclick = () => replayAirport(code, marker, data);
+        stats.append(replay, airportFlights(data, marker, code));
+      }
     } catch {
       if (!signal.aborted) stats.textContent = t("Activity unavailable");
     } finally {
