@@ -18,7 +18,7 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	selected := map[string]bool{}
 	for _, group := range q["include"] {
 		switch group {
-		case "positions", "events", "daily_traces", "metadata", "settings", "credentials":
+		case "positions", "events", "daily_traces", "weather_history", "radar_tiles", "metadata", "settings", "credentials":
 			selected[group] = true
 		default:
 			http.Error(w, "Unknown selection", 400)
@@ -67,7 +67,7 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	z, err := zip.NewReader(f, n)
-	if err != nil || len(z.File) < len(backupFiles) || len(z.File) > len(backupFiles)+1 {
+	if err != nil || len(z.File) < len(backupFiles)-2 || len(z.File) > len(backupFiles)+1 {
 		http.Error(w, "Invalid backup", 400)
 		return
 	}
@@ -79,7 +79,17 @@ func (s *server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		}
 		files[entry.Name] = entry
 	}
-	if len(files) > len(backupFiles) && files[credentialEntry] == nil {
+	// Legacy ZIPs lack both weather files. Never clear those tables on replace.
+	expected := len(backupFiles)
+	if files["weather_history.csv"] == nil && files["radar_tiles.csv"] == nil {
+		expected -= 2
+		delete(selected, "weather_history")
+		delete(selected, "radar_tiles")
+	}
+	if files[credentialEntry] != nil {
+		expected++
+	}
+	if len(files) != expected || len(selected) == 0 {
 		http.Error(w, "Invalid backup", 400)
 		return
 	}
@@ -123,6 +133,9 @@ func (s *server) restoreData(ctx context.Context, files map[string]*zip.File, se
 	for _, file := range backupFiles {
 		name, cols := file.name, file.columns
 		entry := files[name+".csv"]
+		if entry == nil && (name == "weather_history" || name == "radar_tiles") && files["weather_history.csv"] == nil && files["radar_tiles.csv"] == nil {
+			continue
+		}
 		if entry == nil {
 			return result, errors.New("missing backup file")
 		}

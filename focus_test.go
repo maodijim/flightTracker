@@ -60,7 +60,10 @@ func TestFocusArea(t *testing.T) {
 	if _, err = db.Exec(ctx, `CREATE TEMP TABLE aircraft_metadata(mode_s text PRIMARY KEY,registration text,manufacturer text,type text,icao_type text,operator text,country text,operator_code text,updated_at timestamptz default now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(ctx, `CREATE TEMP TABLE retention AS SELECT 7 AS positions,7 AS events,0 AS archives; CREATE TEMP TABLE daily_traces(imported_at timestamptz)`); err != nil {
+	if _, err = db.Exec(ctx, `CREATE TEMP TABLE retention AS SELECT 7 AS positions,7 AS events,0 AS archives,7 AS weather,7 AS radar;
+		CREATE TEMP TABLE weather_history(observed timestamptz);
+		CREATE TEMP TABLE radar_tiles(observed timestamptz);
+		CREATE TEMP TABLE daily_traces(imported_at timestamptz)`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS postgis; CREATE TEMP TABLE positions(hex text,observed timestamptz,point geography(Point,4326),aircraft jsonb,PRIMARY KEY(hex,observed)); CREATE TEMP TABLE events(id bigserial,observed timestamptz,payload jsonb)`)

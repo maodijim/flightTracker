@@ -26,7 +26,7 @@ func TestBackupArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"positions.csv", "events.csv", "tracker_config.csv", "daily_traces.csv"} {
+	for _, name := range []string{"positions.csv", "events.csv", "tracker_config.csv", "daily_traces.csv", "weather_history.csv", "radar_tiles.csv"} {
 		f, err := z.Open(name)
 		if err != nil {
 			t.Fatal(err)

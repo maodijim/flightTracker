@@ -63,6 +63,8 @@ func TestRestoreRoundTrip(t *testing.T) {
 	exec(`INSERT INTO tracker_config(id,settings) VALUES(true,'{"Areas":[{"Radius":5}],"Flights":[]}');
  INSERT INTO events(observed,payload) VALUES(now(),'{}');
  INSERT INTO positions VALUES('a',now(),'POINT(1 2)','{}');
+ INSERT INTO weather_history VALUES(now(),'[1]');
+ INSERT INTO radar_tiles(observed,zoom,x,y,png) VALUES(now(),7,1,2,'\x00ff');
  INSERT INTO daily_traces(hex,day,summaries,payload) VALUES('a',current_date,'[]','\x00ff')`)
 	s := &server{db: db}
 	t.Run("single connection available while writing pages", func(t *testing.T) {
@@ -167,7 +169,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 	})
 	restore := func(mode string, want int) restoreCounts {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/?include=settings&include=positions&include=events&include=daily_traces&include=metadata&mode="+mode, bytes.NewReader(data))
+		r := httptest.NewRequest("POST", "/?include=settings&include=positions&include=events&include=daily_traces&include=metadata&include=weather_history&include=radar_tiles&mode="+mode, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/zip")
 		w := httptest.NewRecorder()
 		s.restoreBackup(w, r)
@@ -183,14 +185,19 @@ func TestRestoreRoundTrip(t *testing.T) {
 		return counts
 	}
 	exec(`DELETE FROM events; DELETE FROM positions; DELETE FROM daily_traces; UPDATE tracker_config SET adsb_key='keep'`)
-	if got := restore("merge", 200); got.Imported != 6 || s.config.Areas[0].Radius != 5 {
+	exec(`DELETE FROM weather_history; DELETE FROM radar_tiles`)
+	if got := restore("merge", 200); got.Imported != 8 || s.config.Areas[0].Radius != 5 {
 		t.Fatal(got)
 	}
-	if got := restore("merge", 200); got.Skipped != 3 {
+	if got := restore("merge", 200); got.Skipped != 5 {
 		t.Fatal(got)
 	}
-	if got := restore("replace", 200); got.Imported != 6 {
+	if got := restore("replace", 200); got.Imported != 8 {
 		t.Fatal(got)
+	}
+	var intact bool
+	if err := db.QueryRow(ctx, `SELECT samples='[1]' AND png='\x00ff' FROM weather_history CROSS JOIN radar_tiles`).Scan(&intact); err != nil || !intact {
+		t.Fatal("weather or radar payload changed", err)
 	}
 	exec(`UPDATE tracker_config SET settings='{}'`)
 	data = export()

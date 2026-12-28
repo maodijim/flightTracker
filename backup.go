@@ -28,6 +28,8 @@ var backupFiles = []struct{ name, columns string }{
 	{"aircraft_metadata", "mode_s,registration,manufacturer,type,icao_type,operator,country,operator_code,updated_at"},
 	{"events", "id,observed,payload"},
 	{"positions", "hex,observed,point,aircraft"},
+	{"weather_history", "observed,samples"},
+	{"radar_tiles", "observed,zoom,x,y,png"},
 	{"daily_traces", "id,hex,day,summaries,payload,imported_at"},
 }
 
@@ -60,6 +62,7 @@ func writeBackup(dst io.Writer, copyCSV func(io.Writer, string) error, secrets .
 var backupSlot = make(chan struct{}, 1)
 
 type backupJob struct {
+	window         backupWindow
 	credentials    bool
 	result         atomic.Pointer[backupResult]
 	estimate       atomic.Int64
@@ -98,7 +101,48 @@ func backupProgress(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]int64{"total": job.total.Load(), "written": job.written.Load(), "estimatedBytes": job.estimate.Load()})
 }
 
+type backupWindow struct{ start, end time.Time }
+
+func parseBackupWindow(start, end string) (backupWindow, bool) {
+	if start == "" && end == "" {
+		return backupWindow{}, true
+	}
+	a, ea := time.Parse(time.RFC3339, start)
+	b, eb := time.Parse(time.RFC3339, end)
+	a, b = a.UTC(), b.UTC()
+	return backupWindow{a, b}, ea == nil && eb == nil && a.Year() > 0 && b.Year() <= 9999 && a.Before(b)
+}
+
+func (v backupWindow) filter(table string) string {
+	if v.end.IsZero() {
+		return ""
+	}
+	// Only formatted UTC timestamps, never raw request values, enter SQL.
+	switch table {
+	case "positions", "events", "weather_history", "radar_tiles":
+		return fmt.Sprintf(" WHERE observed >= '%s' AND observed < '%s'", v.start.Format(time.RFC3339Nano), v.end.Format(time.RFC3339Nano))
+	case "daily_traces":
+		return fmt.Sprintf(" WHERE day BETWEEN '%s' AND '%s'", v.start.Format(time.DateOnly), v.end.Add(-time.Nanosecond).Format(time.DateOnly))
+	}
+	return ""
+}
+
+func (v backupWindow) filename(at time.Time) string {
+	const layout = "20060102T150405Z"
+	prefix := "flighttracker-"
+	if !v.end.IsZero() {
+		prefix += "partial-" + v.start.Format(layout) + "-to-" + v.end.Format(layout) + "-"
+	}
+	return prefix + at.UTC().Format(layout) + ".zip"
+}
+
 func (s *server) backup(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	window, ok := parseBackupWindow(q.Get("start"), q.Get("end"))
+	if !ok {
+		http.Error(w, "Provide both RFC3339 timestamps with start before end", 400)
+		return
+	}
 	credentials := r.URL.Query().Get("credentials") == "1"
 	if credentials && !credentialAccess(w, r) {
 		return
@@ -120,7 +164,7 @@ func (s *server) backup(w http.ResponseWriter, r *http.Request) {
 		old.retire()
 	}
 	downloads.Unlock()
-	job := &backupJob{token: token, credentials: credentials}
+	job := &backupJob{token: token, credentials: credentials, window: window}
 	activeBackup.Store(job)
 	if async {
 		go s.packBackup(job)
@@ -154,7 +198,7 @@ func (s *server) backup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Backup failed. Check server logs and temporary disk space.", http.StatusInternalServerError)
 		return
 	}
-	name := "flighttracker-" + started.Format("20060102T150405Z") + ".zip"
+	name := window.filename(started)
 	if r.URL.Query().Get("prepare") == "1" {
 		url, err := publishBackup(f, name)
 		if err != nil {
@@ -191,7 +235,7 @@ func (s *server) packBackup(job *backupJob) {
 		return
 	}
 	defer os.Remove(f.Name())
-	name := "flighttracker-" + time.Now().UTC().Format("20060102T150405Z") + ".zip"
+	name := job.window.filename(time.Now())
 	err = s.exportSnapshot(ctx, temporaryWriter(f), job)
 	if err == nil {
 		result.URL, err = publishBackup(f, name)
@@ -227,6 +271,10 @@ func (s *server) exportSnapshot(ctx context.Context, dst *backupWriter, job *bac
 	// so budget 25% extra and continue checking actual space throughout the write.
 	var sizes []string
 	for _, file := range backupFiles {
+		if filter := job.window.filter(file.name); filter != "" {
+			sizes = append(sizes, "(SELECT coalesce(sum(pg_column_size(b)),0) FROM "+file.name+" b"+filter+")")
+			continue
+		}
 		sizes = append(sizes, "pg_table_size('"+file.name+"')")
 	}
 	var size int64
@@ -242,7 +290,7 @@ func (s *server) exportSnapshot(ctx context.Context, dst *backupWriter, job *bac
 	if job.token != "" {
 		var counts []string
 		for _, file := range backupFiles {
-			counts = append(counts, "(SELECT count(*) FROM "+file.name+")")
+			counts = append(counts, "(SELECT count(*) FROM "+file.name+job.window.filter(file.name)+")")
 		}
 		var total int64
 		if err := db.QueryRow(ctx, "SELECT "+strings.Join(counts, " + ")).Scan(&total); err != nil {
@@ -265,11 +313,13 @@ func (s *server) exportSnapshot(ctx context.Context, dst *backupWriter, job *bac
 	}
 	return writeBackup(dst, func(dst io.Writer, query string) error {
 		// Bound each response for database bridges that buffer whole results.
+		_, table, _ := strings.Cut(query, " FROM ")
+		query += job.window.filter(table)
 		if _, err := tx.Exec(ctx, "DECLARE backup_rows NO SCROLL CURSOR FOR "+query); err != nil {
 			return err
 		}
 		batch := 1024
-		if strings.HasSuffix(query, " FROM daily_traces") {
+		if table == "daily_traces" {
 			batch = 16
 		}
 		fetch := fmt.Sprintf("FETCH FORWARD %d FROM backup_rows", batch)
@@ -313,16 +363,24 @@ func (s *server) exportPages(ctx context.Context, dst io.Writer, query string, j
 	switch table {
 	case "positions":
 		order, before = "hex DESC, observed DESC", "(hex,observed) < ($1,$2)"
+	case "radar_tiles":
+		order, before = "observed DESC, zoom DESC, x DESC, y DESC", "(observed,zoom,x,y) < ($1,$2,$3,$4)"
+		batch = 64
 	case "daily_traces":
 		batch = 8
 	}
 	suffix := fmt.Sprintf(" ORDER BY %s LIMIT %d", order, batch)
 	var page bytes.Buffer
 	var args []any
+	filter := job.window.filter(table)
+	join := " WHERE "
+	if filter != "" {
+		join = " AND "
+	}
 	for {
-		stmt := query
+		stmt := query + filter
 		if len(args) > 0 {
-			stmt += " WHERE " + before
+			stmt += join + before
 		}
 		rows, err := s.db.Query(ctx, stmt+suffix, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
 		if err != nil {
@@ -338,6 +396,8 @@ func (s *server) exportPages(ctx context.Context, dst io.Writer, query string, j
 				args = []any{string(values[0])}
 				if table == "positions" {
 					args = append(args, string(values[1]))
+				} else if table == "radar_tiles" {
+					args = append(args, string(values[1]), string(values[2]), string(values[3]))
 				}
 			}
 		}

@@ -1181,6 +1181,9 @@ label input {
   margin: 0;
 }
 #backupForm label { margin: 10px 0 14px; }
+#backupTimes { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; }
+#backupForm #backupTimes label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#backupTimes input[type="datetime-local"] { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
 #backupForm input[type="checkbox"],
 #restoreForm input[type="checkbox"] {
   flex: none;

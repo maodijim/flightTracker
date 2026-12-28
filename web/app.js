@@ -1250,7 +1250,10 @@ function setupBackup() {
     button.disabled = false;
     status.textContent = t(message);
   }
-  async function watch(token, start = false) {
+  const range = $("backupRange"), times = $("backupTimes");
+  range.onchange = () => { times.disabled = times.hidden = !range.checked; };
+  range.onchange();
+  async function watch(token, start = false, bounds = "") {
     clearTimeout(timer);
     const current = ++generation;
     clear("Counting records… You can refresh or close this page.");
@@ -1264,7 +1267,7 @@ function setupBackup() {
         const headers = include ? {Authorization: `Bearer ${$("backupSecret").value}`} : {};
         $("backupCredentials").checked = false;
         $("backupCredentials").onchange();
-        const res = await fetch(`/api/backup?prepare=async&download=${token}${include ? "&credentials=1" : ""}`, {method: "POST", headers, keepalive: true});
+        const res = await fetch(`/api/backup?prepare=async&download=${token}${bounds}${include ? "&credentials=1" : ""}`, {method: "POST", headers, keepalive: true});
         if (generation !== current) return;
         if (!res.ok) {
           if (localStorage.backupToken === token) localStorage.removeItem("backupToken");
@@ -1325,10 +1328,19 @@ function setupBackup() {
   form.onsubmit = (e) => {
     e.preventDefault();
     if (button.disabled) return;
+    let bounds = "";
+    if (range.checked) {
+      const start = new Date($("backupStart").value), end = new Date($("backupEnd").value);
+      if (!(end > start)) {
+        status.textContent = t("End must be after start.");
+        return;
+      }
+      bounds = "&" + new URLSearchParams({start: start.toISOString(), end: end.toISOString()});
+    }
     const token = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       b => b.toString(16).padStart(2, "0")).join("");
     localStorage.backupToken = token;
-    watch(token, true);
+    watch(token, true, bounds);
   };
   $("downloadReadyBackup").onclick = () => link.click();
   window.addEventListener("storage", e => {
@@ -1367,6 +1379,7 @@ $("restoreForm").onsubmit = (e) => {
   const phases = {
     preparing: "Preparing restore…", settings: "Backup settings", metadata: "Aircraft and route data",
     positions: "Recorded positions", events: "Flight events", daily_traces: "Imported archives",
+    weather_history: "Weather history", radar_tiles: "Radar tiles",
     credentials: "Saved credentials", finalizing: "Finalizing restore…",
   };
   const controller = new AbortController();

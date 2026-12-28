@@ -266,6 +266,12 @@
     <dialog id="archive">
       <h3 data-i18n>History</h3>
       <form id="backupForm" action="/api/backup" method="post">
+        <label><input type="checkbox" id="backupRange" autocomplete="off" /><span data-i18n>Limit backup to a time range</span></label>
+        <fieldset id="backupTimes" hidden disabled>
+          <label><span data-i18n>Start (local time)</span><input type="datetime-local" id="backupStart" required /></label>
+          <label><span data-i18n>End (exclusive, local time)</span><input type="datetime-local" id="backupEnd" required /></label>
+          <small data-i18n>Filters positions, events, weather and radar. Archives include whole UTC days. Use Merge to keep existing data outside this range.</small>
+        </fieldset>
         <button type="submit" data-i18n>Create backup</button>
         <label><input type="checkbox" id="backupCredentials" autocomplete="off" /><span data-i18n>Include saved credentials (encrypted)</span></label>
         <input id="backupSecret" type="password" autocomplete="off" aria-label="BACKUP_ADMIN_TOKEN" placeholder="BACKUP_ADMIN_TOKEN" hidden />
@@ -288,6 +294,8 @@
             <option value="replace" data-i18n>Replace selected data</option>
           </select>
           <label><input type="checkbox" name="include" value="positions" checked /><span data-i18n>Recorded positions</span></label>
+          <label><input type="checkbox" name="include" value="weather_history" checked /><span data-i18n>Weather history</span></label>
+          <label><input type="checkbox" name="include" value="radar_tiles" checked /><span data-i18n>Radar tiles</span></label>
           <label><input type="checkbox" name="include" value="events" checked /><span data-i18n>Flight events</span></label>
           <label><input type="checkbox" name="include" value="daily_traces" checked /><span data-i18n>Imported archives</span></label>
           <label><input type="checkbox" name="include" value="metadata" checked /><span data-i18n>Aircraft and route data</span></label>
