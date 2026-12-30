@@ -1,9 +1,35 @@
 const $ = (id) => document.getElementById(id);
-const map = L.map("map").setView([22.308, 113.918], 9);
+const mapViewKey = "mapView";
+const maxMapZoom = 19;
+function loadMapView() {
+  try {
+    const view = JSON.parse(localStorage.getItem(mapViewKey));
+    if (
+      view &&
+      Number.isFinite(view.lat) && Math.abs(view.lat) <= 90 &&
+      Number.isFinite(view.lng) &&
+      Number.isInteger(view.zoom) && view.zoom >= 0 && view.zoom <= maxMapZoom
+    ) return view;
+  } catch { /* Use the default view if storage cannot be read. */ }
+  return null;
+}
+let mapView = loadMapView();
+const map = L.map("map").setView(
+  mapView ? [mapView.lat, mapView.lng] : [22.308, 113.918],
+  mapView?.zoom ?? 9,
+);
+map.on("moveend", () => {
+  const { lat, lng } = map.getCenter();
+  const zoom = map.getZoom();
+  mapView = { lat, lng, zoom };
+  try {
+    localStorage.setItem(mapViewKey, JSON.stringify(mapView));
+  } catch { /* Keep the map usable if storage cannot be written. */ }
+});
 const osmCredit =
   '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19,
+  maxZoom: maxMapZoom,
   attribution: osmCredit,
 });
 let tileFailures = 0;
@@ -1984,8 +2010,13 @@ async function refresh() {
     const data = await api("state?tab=" + focusTab);
     if (id !== version) return;
     const c = data.config;
+    const firstConfig = !config;
     const changed = JSON.stringify(config?.Areas) !== JSON.stringify(c.Areas);
-    if (!config && c.Flights.length === 1) following = c.Flights[0];
+    if (firstConfig && c.Flights.length === 1) {
+      following = c.Flights[0];
+      // Keep the saved view until the user explicitly resumes following.
+      if (mapView) cameraPaused = true;
+    }
     if (following && (!c.Flights.includes(following) || c.Paused?.includes(following))) {
       following = "";
       selected = null;
@@ -1998,7 +2029,7 @@ async function refresh() {
     events = data.events;
     if (changed) {
       drawAreas();
-      if (!playback) home();
+      if (!playback && (!firstConfig || !mapView)) home();
     }
     lastState = data;
     if (location.hash === "#polling-sdk" && !$('pollDialog').open) openSDKSettings();
